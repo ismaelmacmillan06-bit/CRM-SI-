@@ -8,6 +8,7 @@ use App\Models\SchoolConsultant;
 use App\Models\SsaCapacitacion;
 use App\Services\NotificationService;
 use App\Services\SectionNovedadesService;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\Request;
 
 class SsaController extends Controller
@@ -19,9 +20,11 @@ class SsaController extends Controller
         }
         $schools = $this->resolveSchools();
 
-        $schools->load(['ssaCapacitaciones' => function ($q) {
-            $q->orderBy('fecha')->orderBy('hora');
-        }]);
+        if ($schools->isNotEmpty()) {
+            $schools->load(['ssaCapacitaciones' => function ($q) {
+                $q->orderBy('fecha')->orderBy('hora');
+            }]);
+        }
 
         $allCaps = $schools->flatMap->ssaCapacitaciones;
 
@@ -131,7 +134,7 @@ class SsaController extends Controller
         $consultant = Consultant::where('user_id', $user->id)->first();
 
         if (! $consultant) {
-            return collect();
+            return new EloquentCollection();
         }
 
         foreach ($roleMap as $spatieRole => $dbRole) {
@@ -144,7 +147,7 @@ class SsaController extends Controller
             }
         }
 
-        return collect();
+        return new EloquentCollection();
     }
 
     private function authorizeSchool(int $schoolId): void

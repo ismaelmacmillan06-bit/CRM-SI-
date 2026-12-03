@@ -359,6 +359,25 @@
             </thead>
             <tbody>
                 @php
+                    if (!function_exists('ssaChipData')) {
+                        function ssaChipData($cap, $hoy): array
+                        {
+                            if ($cap->estatus === 'realizado') {
+                                return ['chip-realizado', '✓ ' . $cap->fecha->format('d/m'), ''];
+                            }
+                            if ($cap->estatus === 'cancelado') {
+                                return ['chip-cancelado', $cap->fecha->format('d/m'), ''];
+                            }
+                            if ($cap->fecha->isToday()) {
+                                return ['chip-' . $cap->estatus, $cap->fecha->format('d/m'), 'Hoy'];
+                            }
+                            if ($cap->fecha->gt($hoy)) {
+                                $dias = $hoy->diffInDays($cap->fecha);
+                                return ['chip-' . $cap->estatus, $cap->fecha->format('d/m'), $dias === 1 ? 'mañana' : $dias . ' días'];
+                            }
+                            return ['chip-vencida', $cap->fecha->format('d/m'), 'vencida'];
+                        }
+                    }
                     $hoy = today();
                     $novedadSsaSchoolIds = $sectionNovedades['highlight_ids']['schools'] ?? [];
                 @endphp
@@ -845,28 +864,6 @@ $capsCalendario = $schools->flatMap(function ($school) {
     </div>
 </div>
 @endforeach
-
-@php
-if (!function_exists('ssaChipData')) {
-    function ssaChipData($cap, $hoy): array
-    {
-        if ($cap->estatus === 'realizado') {
-            return ['chip-realizado', '✓ ' . $cap->fecha->format('d/m'), ''];
-        }
-        if ($cap->estatus === 'cancelado') {
-            return ['chip-cancelado', $cap->fecha->format('d/m'), ''];
-        }
-        if ($cap->fecha->isToday()) {
-            return ['chip-' . $cap->estatus, $cap->fecha->format('d/m'), 'Hoy'];
-        }
-        if ($cap->fecha->gt($hoy)) {
-            $dias = $hoy->diffInDays($cap->fecha);
-            return ['chip-' . $cap->estatus, $cap->fecha->format('d/m'), $dias === 1 ? 'mañana' : $dias . ' días'];
-        }
-        return ['chip-vencida', $cap->fecha->format('d/m'), 'vencida'];
-    }
-}
-@endphp
 
 <script>
 // ── Datos de consultores digitales (school_id → {nombre, email, phone}) ──

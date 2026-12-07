@@ -372,7 +372,7 @@
                                 return ['chip-' . $cap->estatus, $cap->fecha->format('d/m'), 'Hoy'];
                             }
                             if ($cap->fecha->gt($hoy)) {
-                                $dias = $hoy->diffInDays($cap->fecha);
+                                $dias = (int) $hoy->diffInDays($cap->fecha); // Carbon 3 devuelve float
                                 return ['chip-' . $cap->estatus, $cap->fecha->format('d/m'), $dias === 1 ? 'mañana' : $dias . ' días'];
                             }
                             return ['chip-vencida', $cap->fecha->format('d/m'), 'vencida'];

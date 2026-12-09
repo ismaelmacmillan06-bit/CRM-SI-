@@ -295,6 +295,19 @@
     @include('partials.generar-reporte')
         </div>
     </div>
+    <style>
+        .seg-acciones { display:inline-flex; align-items:center; gap:6px; flex-wrap:nowrap; justify-content:flex-end; }
+        .seg-icono { position:relative; display:inline-flex; align-items:center; justify-content:center; width:34px; height:34px; flex:none;
+                     border:1px solid var(--border); border-radius:9px; background:var(--surface); font-size:15px; line-height:1;
+                     text-decoration:none; cursor:pointer; transition:background .15s, border-color .15s, transform .15s; }
+        .seg-icono:hover { background:var(--surface2); border-color:#cfc9bd; transform:translateY(-1px); }
+        .seg-icono:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+        /* Nombre del atajo al pasar el mouse o con teclado */
+        .seg-icono::after { content:attr(data-tip); position:absolute; bottom:calc(100% + 7px); left:50%; transform:translate(-50%, 4px);
+                            padding:4px 8px; border-radius:6px; background:#1c1917; color:#fff; font:500 11.5px 'Inter',sans-serif;
+                            white-space:nowrap; opacity:0; pointer-events:none; transition:opacity .15s, transform .15s; z-index:5; }
+        .seg-icono:hover::after, .seg-icono:focus-visible::after { opacity:1; transform:translate(-50%, 0); }
+    </style>
     <div style="overflow-x:auto">
     <table class="table">
         <thead>
@@ -319,7 +332,7 @@
                 </td>
                 <td style="font-size:13px">{{ $fila['consultor'] ?? 'Sin asignar' }}</td>
                 <td>
-                    <div style="display:flex; flex-wrap:wrap; gap:4px; max-width:240px">
+                    <div style="display:flex; flex-wrap:wrap; gap:4px; min-width:190px; max-width:250px">
                         @if(!empty($fila['niveles']))
                             @forelse($fila['niveles'] as $nr)
                                 <span class="badge {{ $nr['completo'] ? 'badge-success' : 'badge-info' }}">
@@ -364,12 +377,13 @@
                 </td>
                 @endif
                 <td style="text-align:right">
-                    <div style="display:inline-flex; gap:6px; flex-wrap:nowrap; justify-content:flex-end">
+                    {{-- Atajos solo con ícono (el nombre sale al pasar el mouse) + la acción principal con texto --}}
+                    <div class="seg-acciones">
                         @if($slug === 'global-educa')
                         @php $resFormato = $resumenFormato[$fila['colegio']->id] ?? []; @endphp
                         <a href="{{ route('schools.formato-entrega', $fila['colegio']) }}"
-                           class="btn btn-secondary btn-sm"
-                           style="white-space:nowrap"
+                           class="seg-icono"
+                           aria-label="Formato entrega de {{ $fila['colegio']->name }}" data-tip="Formato de entrega"
                            data-formato-entrega
                            data-school-name="{{ $fila['colegio']->name }}"
                            data-modal-title="Formato de entrega Global Educa"
@@ -382,14 +396,14 @@
                            data-teacher-class-count="{{ $resFormato['teacherClassCount'] ?? 0 }}"
                            data-student-count="{{ $resFormato['studentCount'] ?? 0 }}"
                            data-teacher-count="{{ $resFormato['teacherCount'] ?? 0 }}"
-                           title="Formato de entrega Global Educa de {{ $fila['colegio']->name }}">
-                            🌐 Formato entrega
+                           >
+                            🌐
                         </a>
                         @elseif($slug === 'frances')
                         @php $resFormato = $resumenFormato[$fila['colegio']->id] ?? []; @endphp
                         <a href="{{ route('schools.formato-entrega', ['school' => $fila['colegio'], 'plataforma' => 'frances']) }}"
-                           class="btn btn-secondary btn-sm"
-                           style="white-space:nowrap"
+                           class="seg-icono"
+                           aria-label="Formato entrega de {{ $fila['colegio']->name }}" data-tip="Formato de entrega"
                            data-formato-entrega
                            data-school-name="{{ $fila['colegio']->name }}"
                            data-modal-title="Formato de entrega Espace Virtuel"
@@ -404,14 +418,14 @@
                            data-teacher-class-count="{{ $resFormato['teacherClassCount'] ?? 0 }}"
                            data-student-count="{{ $resFormato['studentCount'] ?? 0 }}"
                            data-teacher-count="{{ $resFormato['teacherCount'] ?? 0 }}"
-                           title="Formato de entrega Espace Virtuel de {{ $fila['colegio']->name }}">
-                            🗼 Formato entrega
+                           >
+                            🗼
                         </a>
                         @endif
-                        <a href="{{ route('schools.tickets.index', ['school' => $fila['colegio'], 'producto' => $nombre]) }}" class="btn btn-secondary btn-sm"
-                           style="white-space:nowrap" title="Tickets de {{ $fila['colegio']->name }}">🎫 Tickets</a>
-                        <a href="{{ route('schools.visits.index', ['school' => $fila['colegio'], 'producto' => $nombre]) }}" class="btn btn-secondary btn-sm"
-                           style="white-space:nowrap" title="Sesiones de {{ $fila['colegio']->name }}">📅 Sesiones</a>
+                        <a href="{{ route('schools.tickets.index', ['school' => $fila['colegio'], 'producto' => $nombre]) }}" class="seg-icono"
+                           aria-label="Tickets de {{ $fila['colegio']->name }}" data-tip="Tickets">🎫</a>
+                        <a href="{{ route('schools.visits.index', ['school' => $fila['colegio'], 'producto' => $nombre]) }}" class="seg-icono"
+                           aria-label="Sesiones de {{ $fila['colegio']->name }}" data-tip="Sesiones">📅</a>
                         @if($tieneAcciones)
                             <a href="{{ route('seguimiento.colegio', [$slug, $fila['colegio']]) }}" class="btn {{ $fila['gestionable'] ? 'btn-primary' : 'btn-secondary' }} btn-sm"
                                style="white-space:nowrap;{{ $fila['gestionable'] ? ' background:#1f9d55; border-color:#1f9d55; color:#fff; font-weight:600;' : '' }}">{{ $fila['gestionable'] ? 'Gestionar' : 'Ver' }} →</a>

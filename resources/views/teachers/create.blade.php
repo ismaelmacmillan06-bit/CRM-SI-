@@ -1,9 +1,9 @@
-﻿@extends('layouts.app')
+@extends('layouts.app')
 
 @section('title', 'Nuevo Docente')
 
 @section('content')
-<div style="max-width:700px">
+<div style="max-width:820px">
     <div class="card">
         <div class="card-header">
             <span class="card-title">👨‍🏫 Registrar nuevo docente</span>
@@ -28,43 +28,26 @@
                     </div>
                 </div>
 
-                <div class="grid-2">
-                    <div class="form-group">
-                        <label class="form-label">Email</label>
-                        <input type="email" name="email" class="form-control"
-                               value="{{ old('email') }}">
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label">Grado</label>
-                        <input type="text" name="grade" class="form-control"
-                               value="{{ old('grade') }}" placeholder="Ej: 1°, 2°A, Preescolar">
-                    </div>
+                <div class="form-group">
+                    <label class="form-label">Email</label>
+                    <input type="email" name="email" class="form-control"
+                           value="{{ old('email') }}">
                 </div>
 
-                {{-- Roles (múltiple selección) --}}
-                <div class="form-group">
-                    <label class="form-label">Roles <small style="color:var(--text-muted); font-weight:400">(puede seleccionar varios)</small></label>
-                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:4px">
-                        @foreach(\App\Models\Teacher::ROLES as $key => $label)
-                        <label style="display:flex; align-items:center; gap:8px; padding:10px 12px;
-                                      border:1px solid var(--border); border-radius:8px; cursor:pointer;
-                                      font-size:13px; transition:background 0.15s"
-                               onmouseover="this.style.background='var(--surface2)'"
-                               onmouseout="this.style.background=''">
-                            <input type="checkbox" name="roles[]" value="{{ $key }}"
-                                   style="accent-color:var(--accent); width:16px; height:16px"
-                                   {{ in_array($key, old('roles', [])) ? 'checked' : '' }}>
-                            <span>{{ $label }}</span>
-                        </label>
-                        @endforeach
-                    </div>
-                    @error('roles')<small style="color:var(--danger)">{{ $message }}</small>@enderror
+                @include('teachers._roles-form', ['roles' => old('roles', ['docente']), 'nivelesRol' => old('niveles', []), 'escuela' => $school])
+
+                <div id="zona-clases" data-con-clases="{{ old('bloques.0.clases') ? 1 : 0 }}">
+                    @include('teachers._clases-form', ['bloques' => old('bloques', []), 'escuela' => $school])
+                </div>
+                <div id="zona-sin-clases" class="form-group" hidden>
+                    <button type="button" class="btn btn-secondary btn-sm" id="ver-clases">📚 También da clases: capturarlas</button>
                 </div>
 
                 <div class="form-group">
-                    <label class="form-label">Materia *</label>
-                    <select name="subject" class="form-control" required>
-                        <option value="ninguno" {{ old('subject') == 'ninguno' ? 'selected' : '' }}>Sin materia</option>
+                    <label class="form-label">Área</label>
+                    <select name="subject" class="form-control">
+                        <option value="auto"    {{ old('subject', 'auto') == 'auto' ? 'selected' : '' }}>Automática (según las materias)</option>
+                        <option value="ninguno" {{ old('subject') == 'ninguno' ? 'selected' : '' }}>Sin área</option>
                         <option value="ECA"     {{ old('subject') == 'ECA'     ? 'selected' : '' }}>ECA (Español)</option>
                         <option value="ELT"     {{ old('subject') == 'ELT'     ? 'selected' : '' }}>ELT (Inglés)</option>
                         <option value="ambos"   {{ old('subject') == 'ambos'   ? 'selected' : '' }}>Ambos</option>

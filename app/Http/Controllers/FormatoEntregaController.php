@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Helpers\Clases;
 use App\Models\ActivityLog;
 use App\Models\School;
 use Illuminate\Http\Request;
@@ -25,7 +26,7 @@ class FormatoEntregaController extends Controller
 
     private const TEACHER_HEADERS = [
         'Nombre', 'Apellido paterno', 'Apellido materno', 'Usuario',
-        'Contraseña', 'Grado', 'Grupo', 'Género',
+        'Contraseña', 'Nivel', 'Grado', 'Grupo', 'Materia', 'Género',
     ];
 
     private const FRANCES_HEADERS = [
@@ -94,8 +95,8 @@ class FormatoEntregaController extends Controller
 
         if ($docentes !== null) {
             $teacherHeaders = $includeGender ? self::TEACHER_HEADERS : self::FRANCES_TEACHER_HEADERS;
-            $teacherReviewColumn = $includeGender ? 8 : null;
-            $teacherCenteredColumns = $includeGender ? [6, 7, 8] : [6, 7];
+            $teacherReviewColumn = $includeGender ? 10 : null;
+            $teacherCenteredColumns = $includeGender ? [7, 8, 10] : [6, 7];
 
             $summary = $spreadsheet->getActiveSheet();
             $summary->setTitle($this->uniqueSheetTitle('Todos los docentes', $usedTitles));
@@ -103,11 +104,12 @@ class FormatoEntregaController extends Controller
                 $summary,
                 $school,
                 'Concentrado de docentes',
-                $this->countLabel(count($docentes['rows']), 'docente', 'docentes'),
+                $this->countLabel($docentes['recordCount'], 'docente', 'docentes'),
                 $docentes['rows'],
                 $teacherHeaders,
                 $teacherReviewColumn,
                 $teacherCenteredColumns,
+                $docentes['blocks'],
             );
 
             foreach ($docentes['classes'] as $grade => $rows) {
@@ -117,7 +119,7 @@ class FormatoEntregaController extends Controller
                     $sheet,
                     $school,
                     'Listado de docentes',
-                    'Grado ' . $grade . '   |   ' . $this->countLabel(count($rows), 'docente', 'docentes'),
+                    $this->classLabel((string) $grade) . '   |   ' . $this->countLabel(count($rows), 'docente', 'docentes'),
                     $rows,
                     $teacherHeaders,
                     $teacherReviewColumn,
@@ -234,14 +236,16 @@ class FormatoEntregaController extends Controller
         $alumnosPorColegio = \App\Models\Student::whereIn('school_id', $ids)->toBase()
             ->get(['school_id', 'name', 'last_name', 'mee_username', 'mee_password', 'level', 'grade'])
             ->groupBy('school_id');
-        $docentesPorColegio = \App\Models\Teacher::whereIn('school_id', $ids)->toBase()
-            ->get(['school_id', 'name', 'last_name', 'email', 'mee_password', 'grade'])
+        $docentesPorColegio = \App\Models\Teacher::whereIn('school_id', $ids)
+            ->with(['assignments', 'roles'])
+            ->get(['id', 'school_id', 'name', 'last_name', 'email', 'mee_username', 'mee_password', 'grade', 'subject'])
             ->groupBy('school_id');
 
         $resumenes = [];
         foreach ($schools as $school) {
-            $alumnos = $this->studentData($school, false, $includeGender, $alumnosPorColegio->get($school->id, collect()));
-            $docentes = $this->teacherData($school, $includeGender, $docentesPorColegio->get($school->id, collect()));
+            $alumnosColegio = $alumnosPorColegio->get($school->id, collect());
+            $alumnos = $this->studentData($school, false, $includeGender, $alumnosColegio);
+            $docentes = $this->teacherData($school, $includeGender, $docentesPorColegio->get($school->id, collect()), $alumnosColegio);
             $resumenes[$school->id] = $this->armarResumen($alumnos, $docentes);
         }
 
@@ -280,7 +284,7 @@ class FormatoEntregaController extends Controller
             $level = trim((string) $student->level);
             $class = trim(implode(' ', array_filter([
                 $level ?: 'Sin nivel',
-                $grade !== '' ? $grade . ($group !== '' ? '°' . $group : '') : 'Sin grado',
+                $grade !== '' ? $grade . ($group !== '' ? '°' . $group : '') : ($group ?: 'Sin grado'),
             ])));
             $classes[$class] ??= [];
 
@@ -332,41 +336,101 @@ class FormatoEntregaController extends Controller
         ];
     }
 
-    private function teacherData(School $school, bool $includeGender = true, ?\Illuminate\Support\Collection $teachers = null): array
+    private function teacherData(School $school, bool $includeGender = true, ?\Illuminate\Support\Collection $teachers = null, ?\Illuminate\Support\Collection $students = null): array
     {
         $teachers ??= $school->teachers()
             ->orderBy('grade')->orderBy('last_name')->orderBy('name')
-            ->get(['id', 'name', 'last_name', 'email', 'mee_password', 'grade']);
+            ->get(['id', 'name', 'last_name', 'email', 'mee_username', 'mee_password', 'grade', 'subject'])
+            ->load(['assignments', 'roles']);
         $classes = [];
         $rows = [];
+        $blocks = [];   // renglones del concentrado que ocupa cada docente
         $reviewCount = 0;
+        $clasesPorDocente = $this->teacherClasses($school, $teachers, $students);
+        // El nivel solo se antepone a la clase si el colegio tiene docentes en varios niveles
+        $variosNiveles = collect($clasesPorDocente)->flatten(1)->pluck('level')->filter()->unique()->count() > 1;
 
         foreach ($teachers as $teacher) {
-            [$grade, $group] = $this->splitGradeAndGroup((string) $teacher->grade);
-            $grade = $grade !== '' ? $grade : 'Sin grado';
-            $class = $grade . ($group !== '' ? '°' . $group : '');
-            $credentialsReview = trim((string) $teacher->email) === ''
-                || trim((string) $teacher->mee_password) === '';
-            $row = [
+            $clases = $clasesPorDocente[$teacher->id];
+            // Un docente puede dar a varias clases (y varias materias en la misma)
+            $propias = [];
+            foreach ($clases as $clase) {
+                if ($clase['grade'] === '' && $clase['group'] === '') {
+                    continue;
+                }
+                $nivel = $variosNiveles ? $clase['level'] : '';
+                $llave = $nivel . '|' . $clase['grade'] . '|' . $clase['group'];
+                $propias[$llave] ??= ['prefijo' => $nivel, 'level' => $clase['level'], 'grade' => $clase['grade'], 'group' => $clase['group'], 'materias' => []];
+                if ($clase['subject'] !== '') {
+                    $propias[$llave]['materias'][$clase['subject']] = true;
+                }
+            }
+            $propias = array_values($propias) ?: [['prefijo' => '', 'level' => $clases[0]['level'] ?? '', 'grade' => '', 'group' => '', 'materias' => []]];
+
+            // Global Educa entra con el usuario MEE; Espace Virtuel con el correo
+            $usuario = trim((string) ($includeGender ? $teacher->mee_username : $teacher->email));
+            $credentialsReview = $usuario === '' || trim((string) $teacher->mee_password) === '';
+            $base = [
                 trim((string) $teacher->name),
                 ...$this->splitSurnames((string) $teacher->last_name),
-                trim((string) $teacher->email),
+                $usuario,
                 trim((string) $teacher->mee_password),
-                $grade,
-                $group,
             ];
-
-            if ($includeGender) {
-                $gender = $this->inferGender((string) $teacher->name);
-                $row[] = $gender;
-                if ($credentialsReview || $gender === 'Revisar') {
-                    $reviewCount++;
-                }
-            } elseif ($credentialsReview) {
+            $gender = $includeGender ? $this->inferGender((string) $teacher->name) : null;
+            if ($credentialsReview || $gender === 'Revisar') {
                 $reviewCount++;
             }
-            $classes[$class][] = $row;
-            $rows[] = $row;
+
+            // Global Educa lleva Nivel · Grado · Grupo · Materia; Espace Virtuel solo Grado · Grupo
+            $armar = fn (string $level, string $grade, string $group, string $subject) => $includeGender
+                ? [...$base, $level, $grade, $group, $subject, $gender]
+                : [...$base, $grade, $group];
+
+            // Dirección y coordinación sin grupos: su nivel y, como materia, el puesto
+            $puestos = $teacher->puestos();
+            $sinGrupos = collect($clases)->every(fn ($c) => $c['grade'] === '' && $c['group'] === '');
+            if ($includeGender && $puestos !== [] && $sinGrupos) {
+                $propios = [];
+                foreach ($puestos as $p) {
+                    $propios[] = $armar(implode(', ', $p['niveles']), '', '', $p['puesto']);
+                }
+                $classes['Directivos'] = array_merge($classes['Directivos'] ?? [], $propios);
+                array_push($rows, ...$propios);
+                $blocks[] = count($propios);
+                continue;
+            }
+
+            // En la hoja de cada clase aparece con ese grado, grupo y las materias que da ahí
+            foreach ($propias as $p) {
+                // Un salón con nombre propio no tiene número de grado
+                $soloNombre = $p['grade'] === '' && $p['group'] !== '';
+                $grade = $p['grade'] !== '' ? $p['grade'] : ($soloNombre ? '' : 'Sin grado');
+                $class = trim($p['prefijo'] . ' ' . ($soloNombre ? $p['group'] : $grade . ($p['group'] !== '' ? '°' . $p['group'] : '')));
+                $classes[$class][] = $armar($p['level'], $grade, $p['group'], implode(', ', array_keys($p['materias'])));
+            }
+
+            if ($includeGender) {
+                // Concentrado: un solo renglón por materia, junto bajo el docente
+                $propios = [];
+                foreach (Clases::agrupar($clases) as $nivel) {
+                    foreach ($nivel['materias'] as $materia) {
+                        [$grados, $grupos] = $this->gradesAndGroups($materia);
+                        $propios[] = $armar(
+                            $nivel['nivel'] === Clases::SIN_NIVEL ? '' : $nivel['nivel'],
+                            $grados,
+                            $grupos,
+                            $materia['materia'],
+                        );
+                    }
+                }
+                $propios = $propios ?: [$armar('', 'Sin grado', '', '')];
+                array_push($rows, ...$propios);
+                $blocks[] = count($propios);
+            } elseif (count($propias) === 1) {
+                $rows[] = $armar('', $propias[0]['grade'] !== '' ? $propias[0]['grade'] : 'Sin grado', $propias[0]['group'], '');
+            } else {
+                $rows[] = $armar('', Clases::resumen($clases), '', '');
+            }
         }
 
         uksort($classes, fn ($a, $b) => strnatcasecmp($a, $b));
@@ -374,10 +438,62 @@ class FormatoEntregaController extends Controller
         return [
             'classes' => $classes,
             'rows' => $rows,
+            'blocks' => $includeGender ? $blocks : null,
             'reviewCount' => $reviewCount,
             'classCount' => count($classes),
             'recordCount' => $teachers->count(),
         ];
+    }
+
+    /**
+     * Clases de cada docente. A los capturados antes (solo texto en "grado") se les
+     * completa la materia con su área y el nivel con el de los alumnos de ese grado y grupo.
+     */
+    private function teacherClasses(School $school, $teachers, ?\Illuminate\Support\Collection $students = null): array
+    {
+        $niveles = null;
+        $salida = [];
+
+        foreach ($teachers as $teacher) {
+            $clases = $teacher->clases();
+            if ($teacher->assignments->isEmpty()) {
+                $niveles ??= $this->studentLevelsByClass($school, $students);
+                $materias = match ((string) $teacher->subject) {
+                    'ELT'   => ['Inglés'],
+                    'ECA'   => ['Curricular'],
+                    'ambos' => ['Curricular', 'Inglés'],
+                    default => [''],
+                };
+                $completas = [];
+                foreach ($clases as $c) {
+                    if ($c['level'] === '') {
+                        $posibles = $niveles[mb_strtolower($c['grade'] . '|' . $c['group'])] ?? [];
+                        $c['level'] = count($posibles) === 1 ? array_key_first($posibles) : '';
+                    }
+                    foreach (Clases::esNivelBasico($c['level']) || $c['level'] === '' ? $materias : [''] as $materia) {
+                        $completas[] = ['subject' => $materia] + $c;
+                    }
+                }
+                $clases = Clases::ordenar($completas);
+            }
+            $salida[$teacher->id] = $clases;
+        }
+
+        return $salida;
+    }
+
+    private function studentLevelsByClass(School $school, ?\Illuminate\Support\Collection $students = null): array
+    {
+        $niveles = [];
+        $filas = $students ?? $school->students()->select('level', 'grade')->distinct()->get();
+        foreach ($filas as $alumno) {
+            [$grade, $group] = Clases::gradoYGrupo($alumno->grade);
+            if (trim((string) $alumno->level) !== '') {
+                $niveles[mb_strtolower($grade . '|' . $group)][Clases::nivel($alumno->level)] = true;
+            }
+        }
+
+        return $niveles;
     }
 
     public function script(School $school, ?Request $request = null)
@@ -412,6 +528,7 @@ class FormatoEntregaController extends Controller
         array $headers = self::HEADERS,
         ?int $reviewColumn = 9,
         array $centeredColumns = [6, 7, 8, 9],
+        ?array $blocks = null,
     ): void
     {
         $columnCount = count($headers);
@@ -464,7 +581,7 @@ class FormatoEntregaController extends Controller
                 $sheet->setCellValueExplicit("{$column}{$excelRow}", (string) $value, DataType::TYPE_STRING);
             }
 
-            if ($rowIndex % 2 === 1) {
+            if ($blocks === null && $rowIndex % 2 === 1) {
                 $sheet->getStyle("A{$excelRow}:{$lastColumn}{$excelRow}")->getFill()
                     ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('F6F6F7');
             }
@@ -501,6 +618,10 @@ class FormatoEntregaController extends Controller
             $sheet->getColumnDimension($column)->setAutoSize(true);
         }
 
+        if ($blocks !== null) {
+            $this->groupTeacherRows($sheet, $headers, $rows, $blocks);
+        }
+
         $logoPath = public_path('images/logo-formato-entrega.png');
         if (is_file($logoPath)) {
             $logo = new Drawing();
@@ -524,9 +645,130 @@ class FormatoEntregaController extends Controller
         $sheet->getPageSetup()->setPrintArea("A1:{$lastColumn}{$lastRow}");
     }
 
+    /**
+     * Grado y grupo de una materia en un renglón. Si todos los grados llevan los
+     * mismos grupos basta "1, 2" + "A, B"; si no, cada grupo dice de qué grado es.
+     */
+    private function gradesAndGroups(array $materia): array
+    {
+        $limpio = fn (string $grado) => str_replace('°', '', $grado);
+        $grados = array_filter(array_map(fn ($g) => $limpio($g['grado']), $materia['grados']), fn ($g) => $g !== '');
+        $grados = $grados ? implode(', ', $grados) : 'Sin grado';
+
+        // Salones con nombre propio: no hay número de grado que mostrar
+        if ($grados === 'Sin grado' && array_filter(array_column($materia['filas'], 'grupos'))) {
+            $grados = '';
+        }
+
+        if (count($materia['filas']) === 1) {
+            return [$grados, implode(', ', $materia['filas'][0]['grupos'])];
+        }
+
+        $partes = [];
+        foreach ($materia['grados'] as $g) {
+            if ($g['grupos'] !== []) {
+                $partes[] = trim($g['grado'] . ' ' . implode(' ', $g['grupos']));
+            }
+        }
+
+        return [$grados, implode('  ·  ', $partes)];
+    }
+
+    /**
+     * Concentrado de docentes: cada docente es un bloque con sus datos centrados,
+     * una línea por materia, el nivel en color y una raya marcada antes del siguiente.
+     */
+    private function groupTeacherRows($sheet, array $headers, array $rows, array $blocks): void
+    {
+        $last = Coordinate::stringFromColumnIndex(count($headers));
+        $lastRow = 6 + count($rows);
+        $widths = [16, 17, 17, 34, 15, 15, 14, 34, 28, 13];
+        foreach ($widths as $i => $width) {
+            $sheet->getColumnDimension(Coordinate::stringFromColumnIndex($i + 1))->setAutoSize(false)->setWidth($width);
+        }
+        // Los nombres, usuarios y materias largos ensanchan su columna
+        foreach ([0, 1, 2, 3, 4, 8] as $i) {
+            $largo = max(array_map(fn ($values) => mb_strlen((string) $values[$i]), $rows) ?: [0]);
+            $sheet->getColumnDimension(Coordinate::stringFromColumnIndex($i + 1))
+                ->setWidth(min(48, max($widths[$i], $largo * 1.1 + 4)));
+        }
+        $sheet->getStyle("H7:I{$lastRow}")->getAlignment()->setWrapText(true);
+
+        $niveles = [
+            'Maternal' => ['FDF0F6', '9D2463'], 'Preescolar' => ['FFF4E5', '9A5B00'],
+            'Primaria' => ['EAF6EE', '1E6B3A'], 'Secundaria' => ['EAF1FD', '1D4E9E'],
+            'Bachillerato' => ['F2ECFC', '5B34A3'],
+        ];
+        $linea = fn (string $color, string $estilo = Border::BORDER_THIN) => ['borderStyle' => $estilo, 'color' => ['rgb' => $color]];
+        $row = 7;
+
+        foreach ($blocks as $index => $size) {
+            $end = $row + $size - 1;
+            if ($index % 2 === 1) {
+                $sheet->getStyle("A{$row}:{$last}{$end}")->getFill()
+                    ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('F7F7F8');
+            }
+
+            for ($r = $row; $r <= $end; $r++) {
+                // Excel no ajusta solo la altura: los grupos largos necesitan dos líneas
+                $lineas = (int) ceil(max(1, mb_strlen((string) $rows[$r - 7][7]) / 36));
+                $sheet->getRowDimension($r)->setRowHeight($size === 1 ? max(30, 17 * $lineas) : max(22, 17 * $lineas));
+            }
+            // Un solo renglón deja respirar al docente con pocas clases
+            if ($size > 1) {
+                $sheet->getStyle("F{$row}:I{$end}")->getBorders()->applyFromArray(['horizontal' => $linea('DCDCDF')]);
+            }
+
+            // Nivel: una sola celda de color por tramo
+            $inicio = $row;
+            for ($r = $row + 1; $r <= $end + 1; $r++) {
+                if ($r <= $end && $rows[$r - 7][5] === $rows[$inicio - 7][5]) {
+                    continue;
+                }
+                if ($r - 1 > $inicio) {
+                    $sheet->mergeCells("F{$inicio}:F" . ($r - 1));
+                }
+                if ($color = $niveles[$rows[$inicio - 7][5]] ?? null) {
+                    $sheet->getStyle("F{$inicio}:F" . ($r - 1))->applyFromArray([
+                        'font' => ['bold' => true, 'color' => ['rgb' => $color[1]]],
+                        'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => $color[0]]],
+                    ]);
+                }
+                if ($r <= $end) {
+                    $sheet->getStyle("F{$r}:I{$r}")->getBorders()->getTop()
+                        ->setBorderStyle(Border::BORDER_THIN)->getColor()->setRGB('9C9C9E');
+                }
+                $inicio = $r;
+            }
+
+            if ($size > 1) {
+                foreach (['A', 'B', 'C', 'D', 'E', $last] as $column) {
+                    $sheet->mergeCells("{$column}{$row}:{$column}{$end}");
+                }
+            }
+            $sheet->getStyle("A{$row}:C{$end}")->getFont()->setBold(true);
+            $sheet->getStyle("D{$row}:E{$end}")->getFont()->setName('Consolas');
+            $sheet->getStyle("I{$row}:I{$end}")->getFont()->setBold(true);
+
+            // Marco por docente: columnas separadas y raya gruesa antes del siguiente
+            $sheet->getStyle("D{$row}:{$last}{$end}")->getBorders()->applyFromArray(['left' => $linea('DCDCDF')]);
+            foreach (['E', 'F', 'G', 'H', 'I', $last] as $column) {
+                $sheet->getStyle("{$column}{$row}:{$column}{$end}")->getBorders()->applyFromArray(['left' => $linea('DCDCDF')]);
+            }
+            $sheet->getStyle("A{$end}:{$last}{$end}")->getBorders()->applyFromArray([
+                'bottom' => $linea($end === $lastRow ? 'DA0920' : '3A3939', Border::BORDER_MEDIUM),
+            ]);
+            $sheet->getStyle("A{$row}:A{$end}")->getBorders()->applyFromArray(['left' => $linea('DA0920', Border::BORDER_THICK)]);
+            $row = $end + 1;
+        }
+    }
     private function splitGradeAndGroup(string $grade): array
     {
         $grade = trim($grade);
+        // Salón con nombre propio ("Salón Oruga", "Clase Azul"): va completo en Grupo
+        if ($grade !== '' && !preg_match('/\d/', $grade) && mb_strlen($grade) > 2) {
+            return ['', $grade];
+        }
         if (preg_match('/^(.+?)\s*°\s*([[:alpha:]])$/u', $grade, $matches)) {
             return [trim($matches[1]), mb_strtoupper($matches[2])];
         }
@@ -735,6 +977,16 @@ class FormatoEntregaController extends Controller
     private function schoolNameFontSize(string $schoolName): int
     {
         return max(12, min(22, (int) floor(22 - max(0, mb_strlen($schoolName) - 24) / 5)));
+    }
+
+    private function classLabel(string $class): string
+    {
+        return match (true) {
+            $class === 'Directivos'      => 'Dirección y coordinación',
+            $class === 'Sin grado'       => 'Sin grado',
+            (bool) preg_match('/\d/', $class) => 'Grado ' . $class,
+            default                      => 'Grupo ' . $class,
+        };
     }
 
     private function countLabel(int $count, string $singular, string $plural): string

@@ -385,7 +385,7 @@ class ReporteController extends Controller
         $this->setWidths($wsA, [22, 22, 16, 10, 34, 20, 22, 22]);
 
         // ── HOJA 3: DIRECTORES (excluye colegios inactivos) ──────────────
-        $directorRoles = TeacherRole::whereIn('role', ['director_general','director_nivel'])
+        $directorRoles = TeacherRole::whereIn('role', Teacher::ROLES_DIRECTIVOS)
             ->whereHas('teacher.school', fn($q) => $q->where('status', '!=', 'inactivo'))
             ->with(['teacher.school.schoolConsultants.consultant.user'])
             ->get();
@@ -402,7 +402,7 @@ class ReporteController extends Controller
         foreach ($directorRoles as $i => $tr) {
             $t       = $tr->teacher;
             $school  = $t->school;
-            $rolLabel = Teacher::ROLES[$tr->role] ?? $tr->role;
+            $rolLabel = $tr->etiqueta();
             $digital  = $school?->schoolConsultants->where('role','digital')->first()?->consultant->user->name ?? '—';
 
             $ws2->fromArray([
@@ -502,7 +502,7 @@ class ReporteController extends Controller
 
         $row = 5;
         foreach ($teachers as $i => $t) {
-            $roles = $t->roles->map(fn($r) => Teacher::ROLES[$r->role] ?? $r->role)->join(', ');
+            $roles = $t->roles->map->etiqueta()->join(', ');
 
             $ws4->fromArray([
                 $t->name, $t->last_name, $t->email ?? '—',
@@ -948,7 +948,7 @@ class ReporteController extends Controller
 
         $row = 5;
         foreach ($school->teachers->sortBy('name')->values() as $i => $t) {
-            $roles = $t->roles->map(fn($r) => Teacher::ROLES[$r->role] ?? $r->role)->join(', ');
+            $roles = $t->roles->map->etiqueta()->join(', ');
             $ws3->fromArray([
                 $t->name, $t->last_name ?? '—', $t->email ?? '—',
                 $t->grade ?? '—', strtoupper($t->subject ?? '—'), $roles ?: '—',

@@ -1,11 +1,11 @@
-﻿@extends('layouts.app')
+@extends('layouts.app')
 
 @section('title', 'Editar Docente')
 
 @section('content')
 @php $currentRoles = old('roles', $teacher->roles->pluck('role')->toArray()); @endphp
 
-<div style="max-width:700px">
+<div style="max-width:820px">
     <div class="card">
         <div class="card-header">
             <span class="card-title">✏️ Editar docente</span>
@@ -30,43 +30,40 @@
                     </div>
                 </div>
 
-                <div class="grid-2">
-                    <div class="form-group">
-                        <label class="form-label">Email</label>
-                        <input type="email" name="email" class="form-control"
-                               value="{{ old('email', $teacher->email) }}">
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label">Grado</label>
-                        <input type="text" name="grade" class="form-control"
-                               value="{{ old('grade', $teacher->grade) }}"
-                               placeholder="Ej: 1°, 2°A, Preescolar">
-                    </div>
+                <div class="form-group">
+                    <label class="form-label">Email</label>
+                    <input type="email" name="email" class="form-control"
+                           value="{{ old('email', $teacher->email) }}">
                 </div>
 
-                {{-- Roles (múltiple selección) --}}
-                <div class="form-group">
-                    <label class="form-label">Roles <small style="color:var(--text-muted); font-weight:400">(puede seleccionar varios)</small></label>
-                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:4px">
-                        @foreach(\App\Models\Teacher::ROLES as $key => $label)
-                        <label style="display:flex; align-items:center; gap:8px; padding:10px 12px;
-                                      border:1px solid var(--border); border-radius:8px; cursor:pointer;
-                                      font-size:13px; transition:background 0.15s"
-                               onmouseover="this.style.background='var(--surface2)'"
-                               onmouseout="this.style.background=''">
-                            <input type="checkbox" name="roles[]" value="{{ $key }}"
-                                   style="accent-color:var(--accent); width:16px; height:16px"
-                                   {{ in_array($key, $currentRoles) ? 'checked' : '' }}>
-                            <span>{{ $label }}</span>
-                        </label>
-                        @endforeach
-                    </div>
+                @php
+                    // Un bloque por cada nivel + materia
+                    $bloquesActuales = collect($teacher->clases())
+                        ->groupBy(fn ($c) => $c['level'] . "\0" . $c['subject'])
+                        ->map(fn ($grupo) => [
+                            'level'   => $grupo->first()['level'],
+                            'subject' => $grupo->first()['subject'],
+                            'clases'  => \App\Helpers\Clases::resumen($grupo->all()),
+                        ])->values()->all();
+                @endphp
+                @include('teachers._roles-form', [
+                    'roles' => $currentRoles,
+                    'nivelesRol' => old('niveles', $teacher->roles->mapWithKeys(fn ($r) => [$r->role => $r->niveles()])->all()),
+                    'escuela' => $teacher->school,
+                ])
+
+                <div id="zona-clases" data-con-clases="{{ collect($bloquesActuales)->contains(fn ($b) => $b['clases'] !== '' || $b['subject'] !== '') ? 1 : 0 }}">
+                    @include('teachers._clases-form', ['bloques' => old('bloques', $bloquesActuales), 'escuela' => $teacher->school])
+                </div>
+                <div id="zona-sin-clases" class="form-group" hidden>
+                    <button type="button" class="btn btn-secondary btn-sm" id="ver-clases">📚 También da clases: capturarlas</button>
                 </div>
 
                 <div class="form-group">
-                    <label class="form-label">Materia *</label>
-                    <select name="subject" class="form-control" required>
-                        <option value="ninguno" {{ old('subject', $teacher->subject) == 'ninguno' ? 'selected' : '' }}>Sin materia</option>
+                    <label class="form-label">Área</label>
+                    <select name="subject" class="form-control">
+                        <option value="auto"    {{ old('subject') == 'auto' ? 'selected' : '' }}>Automática (según las materias)</option>
+                        <option value="ninguno" {{ old('subject', $teacher->subject) == 'ninguno' ? 'selected' : '' }}>Sin área</option>
                         <option value="ECA"     {{ old('subject', $teacher->subject) == 'ECA'     ? 'selected' : '' }}>ECA (Español)</option>
                         <option value="ELT"     {{ old('subject', $teacher->subject) == 'ELT'     ? 'selected' : '' }}>ELT (Inglés)</option>
                         <option value="ambos"   {{ old('subject', $teacher->subject) == 'ambos'   ? 'selected' : '' }}>Ambos</option>

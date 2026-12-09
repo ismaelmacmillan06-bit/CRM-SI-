@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Helpers\Clases;
 use App\Helpers\Niveles;
 use App\Models\ActivityLog;
 use App\Models\Student;
@@ -40,7 +41,30 @@ class StudentController extends Controller
         $q = trim((string) $request->query('q', ''));
         $terminos = preg_split('/\s+/u', $q, -1, PREG_SPLIT_NO_EMPTY) ?: [];
 
+        $clasesDisponibles = $this->clasesDisponibles($school);
+        // Filtros por nivel y por clase formada. El nivel agrupa sus variantes (Preparatoria = Bachillerato)
+        $nivelDe = fn (array $c) => $c['level_val'] !== '' ? Clases::nivel($c['level_val']) : 'Sin nivel';
+        $nivelesFormados = $clasesDisponibles->groupBy($nivelDe)->sortBy(fn ($grupo, $nivel) => Clases::ordenNivel($nivel));
+        $claseActiva = $clasesDisponibles->firstWhere('key', (string) $request->query('clase', ''));
+        $nivelActivo = $claseActiva ? $nivelDe($claseActiva) : (string) $request->query('nivel', '');
+        if (! $nivelesFormados->has($nivelActivo)) {
+            $nivelActivo = '';
+        }
+
         $students = $school->students()
+            ->when($claseActiva, function ($query) use ($claseActiva) {
+                foreach (['level' => $claseActiva['level_val'], 'grade' => $claseActiva['grade_val']] as $columna => $valor) {
+                    $query->whereRaw("TRIM(COALESCE({$columna}, '')) = ?", [$valor]);
+                }
+            })
+            ->when($nivelActivo !== '' && ! $claseActiva, function ($query) use ($nivelesFormados, $nivelActivo) {
+                $valores = $nivelesFormados[$nivelActivo]->pluck('level_val')->unique()->values()->all();
+                $query->where(function ($sub) use ($valores) {
+                    foreach ($valores as $valor) {
+                        $sub->orWhereRaw("TRIM(COALESCE(level, '')) = ?", [$valor]);
+                    }
+                });
+            })
             ->when($terminos !== [], function ($query) use ($terminos) {
                 foreach ($terminos as $termino) {
                     $like = '%' . addcslashes($termino, '\\%_') . '%';
@@ -75,9 +99,14 @@ class StudentController extends Controller
         }
         $porNivel = $porNivel->sortKeys();
 
-        $clasesDisponibles = $this->clasesDisponibles($school);
+        $totalAlumnos = $school->students()->count();
+        $docentesPorClase = Clases::docentesPorClase($school->teachers()->with('assignments')->get());
 
-        return view('students.index', compact('school', 'students', 'nivelesDelColegio', 'porNivel', 'perPage', 'q', 'clasesDisponibles'));
+        return view('students.index', compact(
+            'school', 'students', 'nivelesDelColegio', 'porNivel', 'perPage', 'q',
+            'clasesDisponibles', 'claseActiva', 'totalAlumnos', 'docentesPorClase',
+            'nivelesFormados', 'nivelActivo'
+        ));
     }
 
     public function create(School $school)
@@ -359,7 +388,8 @@ private function extractStudentsFromPdf(string $text): array
         return view('students.import-preview', [
             'school'  => $school,
             'token'   => $token,
-            'resumen' => $this->clasificarFilasImportacion($school, $filas),
+            'resumen' => $resumen = $this->clasificarFilasImportacion($school, $filas),
+            'grupos'  => $this->gruposDeCarga($resumen, null),
         ]);
     }
 
@@ -402,48 +432,86 @@ private function extractStudentsFromPdf(string $text): array
 
             if ($actualizar) {
                 foreach ($resumen['actualizar'] as $item) {
-                    $school->students()->where('mee_username', $item['usuario'])->first()?->update($item['valores']);
+                    $school->students()->whereKey($item['id'])->first()?->update($item['valores']);
                 }
             }
         });
 
         $disk->delete($ruta);
 
-        $creados     = count($resumen['nuevos']);
+        $creados      = count($resumen['nuevos']);
         $actualizados = $actualizar ? count($resumen['actualizar']) : 0;
-
-        $omitidos = [];
-        foreach ($resumen['duplicados'] as $f) {
-            $omitidos[] = "Fila {$f['fila']}: usuario «{$f['usuario']}» aparece repetido en el archivo — omitido.";
-        }
-        foreach ($resumen['sin_cambios'] as $f) {
-            $omitidos[] = "Fila {$f['fila']}: usuario «{$f['usuario']}» ya existe sin cambios — omitido.";
-        }
-        if (!$actualizar) {
-            foreach ($resumen['actualizar'] as $item) {
-                $omitidos[] = "Fila {$item['fila']}: usuario «{$item['usuario']}» ya existe — no se actualizó.";
-            }
-        }
-
-        $msg = "✅ Se registraron {$creados} alumno(s) nuevo(s)";
-        $msg .= $actualizar ? " y se actualizaron {$actualizados}." : '.';
 
         if ($creados > 0 || $actualizados > 0) {
             ActivityLog::log('alumno', "Importación Excel en {$school->name}: {$creados} nuevo(s), {$actualizados} actualizado(s)", $school->id, '📊');
         }
 
         return redirect()->route('schools.students.index', $school)
-                         ->with('success', $msg)
-                         ->with('excel_omitidos', $omitidos);
+                         ->with('carga_alumnos', ['grupos' => $this->gruposDeCarga($resumen, $actualizar)]);
     }
 
+    /**
+     * Arma los grupos desplegables de una carga (para la validación previa, con
+     * $actualizar en null, y para el resultado). Se listan como máximo 300 por
+     * grupo; el total siempre es el real.
+     */
+    private function gruposDeCarga(array $resumen, ?bool $actualizar): array
+    {
+        $previa = $actualizar === null;
+        $fila = fn (array $f, array $detalle) => [
+            'fila'    => $f['fila'],
+            'nombre'  => $f['nombre_completo'] ?? trim($f['nombre'] . ' ' . ($f['apellido'] ?? '')),
+            'usuario' => $f['usuario'],
+            'detalle' => $detalle,
+        ];
+        $clase = fn (array $f) => [collect([$f['nivel'] ?? '', $f['grado'] ?? ''])->filter()->implode(' · ')];
+        // En el resultado solo se dice qué campos cambiaron; el antes y después se ve al validar
+        $cambios = function (array $item) use ($previa) {
+            $item['nombre_completo'] = $item['nombre'];
+            $detalle = $previa
+                ? array_map(fn ($c) => $c['campo'] . ': ' . (($c['antes'] ?? '') !== '' ? $c['antes'] : '—') . ' → ' . $c['despues'], $item['cambios'])
+                : ['Cambió: ' . implode(', ', array_column($item['cambios'], 'campo'))];
+
+            return [$item, $detalle];
+        };
+
+        $n = fn (array $lista, string $uno, string $varios) => count($lista) === 1 ? $uno : $varios;
+        $grupo = fn (string $tono, string $titulo, string $corto, ?string $nota, array $lista, \Closure $armar) => [
+            'tono'   => $tono,
+            'titulo' => $titulo,
+            'corto'  => $corto,
+            'nota'   => $nota,
+            'total'  => count($lista),
+            'filas'  => array_map($armar, array_slice($lista, 0, 300)),
+        ];
+
+        return [
+            $grupo('nuevo', $previa ? $n($resumen['nuevos'], 'alumno nuevo', 'alumnos nuevos') : $n($resumen['nuevos'], 'alumno nuevo cargado', 'alumnos nuevos cargados'), $n($resumen['nuevos'], 'nuevo', 'nuevos'), $previa ? 'Se van a crear' : null,
+                $resumen['nuevos'], fn ($f) => $fila($f, $clase($f))),
+            $grupo('cambio', $n($resumen['actualizar'], 'ya existía y tiene cambios', 'ya existían y tienen cambios'), $actualizar === false ? 'con cambios sin aplicar' : ($previa ? 'con cambios' : $n($resumen['actualizar'], 'actualizado', 'actualizados')),
+                $actualizar === false ? 'No se actualizaron porque elegiste cargar solo los nuevos' : ($previa ? 'Solo se actualizan si eliges «actualizar existentes»' : 'Se actualizaron'),
+                $resumen['actualizar'], fn ($item) => $fila(...$cambios($item))),
+            $grupo('igual', $n($resumen['sin_cambios'], 'ya existía sin cambios', 'ya existían sin cambios'), 'sin cambios', 'No se tocan', $resumen['sin_cambios'], fn ($f) => $fila($f, $clase($f))),
+            $grupo('repetido', $n($resumen['duplicados'], 'usuario repetido dentro del archivo', 'usuarios repetidos dentro del archivo'), $n($resumen['duplicados'], 'repetido en el archivo', 'repetidos en el archivo'), 'Solo se toma la primera aparición',
+                $resumen['duplicados'], fn ($f) => $fila($f, $clase($f))),
+        ];
+    }
+
+    /**
+     * Lee el archivo subido y devuelve una fila por alumno completo.
+     */
     private function leerFilasImportacion($file, $level, $grade): array
     {
         $ext = strtolower($file->getClientOriginalExtension());
 
         if (in_array($ext, ['csv', 'txt'], true)) {
             $reader = new \PhpOffice\PhpSpreadsheet\Reader\Csv();
-            $reader->setDelimiter(',');
+            // Excel en español suele guardar el CSV en ANSI y a veces con ";": sin esto los acentos
+            // se dañan y todos los alumnos parecerían tener cambios
+            $contenido = (string) file_get_contents($file->getPathname());
+            $encabezado = strtok($contenido, "\n") ?: '';
+            $reader->setDelimiter(substr_count($encabezado, ';') > substr_count($encabezado, ',') ? ';' : ',');
+            $reader->setInputEncoding(mb_check_encoding($contenido, 'UTF-8') ? 'UTF-8' : 'CP1252');
             $spreadsheet = $reader->load($file->getPathname());
         } else {
             $spreadsheet = IOFactory::load($file->getPathname());
@@ -547,22 +615,21 @@ private function extractStudentsFromPdf(string $text): array
      */
     private function clasificarFilasImportacion(School $school, array $filas): array
     {
-        $existentes = $school->students()
-            ->whereIn('mee_username', array_column($filas, 'usuario'))
-            ->get()
-            ->keyBy('mee_username');
+        // El usuario no distingue mayúsculas: "Ana@x.com" y "ana@x.com" son la misma cuenta
+        $clave = fn ($usuario) => mb_strtolower(trim((string) $usuario));
+        $existentes = $school->students()->get()->keyBy(fn ($s) => $clave($s->mee_username));
 
         $resumen = ['nuevos' => [], 'actualizar' => [], 'sin_cambios' => [], 'duplicados' => []];
         $vistos  = [];
 
         foreach ($filas as $f) {
-            if (isset($vistos[$f['usuario']])) {
+            if (isset($vistos[$clave($f['usuario'])])) {
                 $resumen['duplicados'][] = $f;
                 continue;
             }
-            $vistos[$f['usuario']] = true;
+            $vistos[$clave($f['usuario'])] = true;
 
-            $existente = $existentes->get($f['usuario']);
+            $existente = $existentes->get($clave($f['usuario']));
             if (!$existente) {
                 $resumen['nuevos'][] = $f;
                 continue;
@@ -591,6 +658,7 @@ private function extractStudentsFromPdf(string $text): array
 
             if ($cambios) {
                 $resumen['actualizar'][] = [
+                    'id'      => $existente->id,
                     'fila'    => $f['fila'],
                     'usuario' => $f['usuario'],
                     'nombre'  => trim($f['nombre'] . ' ' . $f['apellido']),

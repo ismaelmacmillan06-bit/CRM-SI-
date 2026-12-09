@@ -2,16 +2,18 @@
 
 namespace App\Http\Controllers;
 
+use App\Helpers\AccesoColegios;
+use App\Helpers\Clases;
 use App\Models\ActivityLog;
 use App\Models\Teacher;
 use App\Models\School;
+use App\Services\ImportacionDocentes;
+use App\Services\PlantillaDocentes;
 use App\Traits\BloqueaColegioInactivo;
 use Illuminate\Http\Request;
-use PhpOffice\PhpSpreadsheet\IOFactory;
-use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
-use PhpOffice\PhpSpreadsheet\Style\Fill;
-use PhpOffice\PhpSpreadsheet\Style\Alignment;
 
 class TeacherController extends Controller
 {
@@ -19,8 +21,72 @@ class TeacherController extends Controller
 
     public function index(School $school)
     {
-        $teachers = $school->teachers()->with('roles')->get();
-        return view('teachers.index', compact('school', 'teachers'));
+        $teachers = $school->teachers()->with(['roles', 'assignments'])
+            ->orderBy('name')->orderBy('last_name')->get();
+
+        $porClase = [];   // nivel => etiqueta => ['orden', 'docentes' => [...]]
+        $materias = [];
+        $grupos = [];
+        $sinClases = 0;
+
+        $fichas = $teachers->map(function (Teacher $t) use ($school, &$porClase, &$materias, &$grupos, &$sinClases) {
+            $clases = $t->clases();
+            $nombre = trim($t->name . ' ' . $t->last_name);
+            $puestos = $t->puestos();
+            // Los niveles de dirección o coordinación también sirven para filtrar
+            $nivelesPuesto = array_values(array_unique(array_merge([], ...array_column($puestos, 'niveles'))));
+            if ($clases === [] && $puestos === []) {
+                $sinClases++;
+            }
+
+            foreach ($clases as $c) {
+                if ($c['subject'] !== '') {
+                    $materias[$c['subject']] = true;
+                }
+                if ($c['grade'] === '' && $c['group'] === '') {
+                    continue;
+                }
+                $nivel = $c['level'] !== '' ? $c['level'] : Clases::SIN_NIVEL;
+                $etiqueta = Clases::etiqueta($c['grade'], $c['group']);
+                $grupos[$etiqueta] = true;
+                $porClase[$nivel][$etiqueta]['orden'] = [$c['grade'], $c['group']];
+                $porClase[$nivel][$etiqueta]['docentes'][] = ['nombre' => $nombre, 'materia' => $c['subject']];
+            }
+
+            return [
+                'teacher' => $t,
+                'nombre'  => $nombre,
+                'clases'  => $clases,
+                'grupos'  => Clases::agrupar($clases),
+                'puestos' => $puestos,
+                'nivelesPuesto' => $nivelesPuesto,
+                'cred'    => $t->datosCredenciales($school->name),
+                'filtro'  => [
+                    'texto'    => mb_strtolower($nombre . ' ' . $t->email . ' ' . $t->mee_username),
+                    'clases'   => array_merge(array_map(fn ($c) => [
+                        $c['level'] !== '' ? $c['level'] : Clases::SIN_NIVEL,
+                        $c['subject'],
+                        Clases::etiqueta($c['grade'], $c['group']),
+                    ], $clases), array_map(fn ($n) => [$n, '', ''], $nivelesPuesto)),
+                ],
+            ];
+        });
+
+        uksort($porClase, fn ($a, $b) => Clases::ordenNivel($a) <=> Clases::ordenNivel($b) ?: strnatcasecmp($a, $b));
+        foreach ($porClase as &$lista) {
+            uasort($lista, fn ($a, $b) => strnatcasecmp($a['orden'][0], $b['orden'][0]) ?: strnatcasecmp($a['orden'][1], $b['orden'][1]));
+        }
+        unset($lista);
+
+        $niveles = $fichas->flatMap(fn ($f) => array_merge(array_column($f['grupos'], 'nivel'), $f['nivelesPuesto']))->unique()
+            ->sortBy(fn ($n) => Clases::ordenNivel($n))->values();
+        $materias = collect(array_keys($materias))->sort(SORT_NATURAL | SORT_FLAG_CASE)->values();
+        $grupos = collect(array_keys($grupos))->sort(SORT_NATURAL | SORT_FLAG_CASE)->values();
+        $totalClases = array_sum(array_map('count', $porClase));
+
+        return view('teachers.index', compact(
+            'school', 'teachers', 'fichas', 'porClase', 'niveles', 'materias', 'grupos', 'totalClases', 'sinClases'
+        ));
     }
 
     public function create(School $school)
@@ -38,25 +104,13 @@ class TeacherController extends Controller
             return $redirect;
         }
 
-        $request->validate([
-            'name'      => 'required|string|max:255',
-            'last_name' => 'required|string|max:255',
-            'email'     => 'nullable|email',
-            'grade'     => 'nullable|string|max:100',
-            'roles'     => 'nullable|array',
-            'roles.*'   => 'string',
-            'subject'   => 'nullable|string|in:ECA,ELT,ambos,ninguno',
-        ]);
+        $this->validar($request);
+        $clases = $this->clasesDelFormulario($request);
 
-        $teacher = $school->teachers()->create(
-            $request->only(['name', 'last_name', 'email', 'grade', 'subject', 'mee_username', 'mee_password'])
-        );
+        $teacher = $school->teachers()->create($this->datos($request, $clases));
 
-        foreach ($request->roles ?? ['docente'] as $role) {
-            if (array_key_exists($role, Teacher::ROLES)) {
-                $teacher->roles()->firstOrCreate(['role' => $role]);
-            }
-        }
+        $teacher->guardarRoles($request->input('roles', []), $request->input('niveles', []));
+        $teacher->guardarClases($clases);
 
         ActivityLog::log('docente', "Docente \"{$request->name} {$request->last_name}\" registrado en {$school->name}", $school->id, '👨‍🏫');
 
@@ -66,33 +120,19 @@ class TeacherController extends Controller
 
     public function edit(Teacher $teacher)
     {
-        $teacher->load('roles');
+        $teacher->load(['roles', 'assignments']);
         return view('teachers.edit', compact('teacher'));
     }
 
     public function update(Request $request, Teacher $teacher)
     {
-        $request->validate([
-            'name'      => 'required|string|max:255',
-            'last_name' => 'required|string|max:255',
-            'email'     => 'nullable|email',
-            'grade'     => 'nullable|string|max:100',
-            'roles'     => 'nullable|array',
-            'roles.*'   => 'string',
-            'subject'   => 'nullable|string|in:ECA,ELT,ambos,ninguno',
-        ]);
+        $this->validar($request);
+        $clases = $this->clasesDelFormulario($request);
 
-        $teacher->update(
-            $request->only(['name', 'last_name', 'email', 'grade', 'subject', 'mee_username', 'mee_password'])
-        );
+        $teacher->update($this->datos($request, $clases));
 
-        // Sync roles
-        $teacher->roles()->delete();
-        foreach ($request->roles ?? ['docente'] as $role) {
-            if (array_key_exists($role, Teacher::ROLES)) {
-                $teacher->roles()->firstOrCreate(['role' => $role]);
-            }
-        }
+        $teacher->guardarRoles($request->input('roles', []), $request->input('niveles', []));
+        $teacher->guardarClases($clases);
 
         ActivityLog::log('docente', "Docente \"{$teacher->name} {$teacher->last_name}\" actualizado en {$teacher->school->name}", $teacher->school_id, '✏️');
 
@@ -121,114 +161,98 @@ class TeacherController extends Controller
 
     // ── Importación masiva ──────────────────────────────────────────────
 
-    public function importarMasivo(Request $request, School $school)
+    /** Paso 1: lee el archivo y muestra la vista previa; todavía no guarda nada. */
+    public function importarMasivo(Request $request, School $school, ImportacionDocentes $importacion)
     {
         if ($redirect = $this->bloqueadoPorInactivo($school)) {
             return $redirect;
         }
 
-        $request->validate(['archivo' => 'required|file|mimes:xlsx,xls,csv|max:20480']);
+        $request->validate(['archivo' => 'required|file|mimes:xlsx,xls,xlsm,csv,txt|max:20480']);
 
-        $spreadsheet = IOFactory::load($request->file('archivo')->getPathname());
-        $sheet       = $spreadsheet->getActiveSheet();
+        try {
+            $leido = $importacion->leer($request->file('archivo')->getPathname());
+        } catch (\Throwable $e) {
+            report($e);
 
-        $importados = 0;
-        $errores    = [];
-
-        foreach ($sheet->getRowIterator(2) as $row) {
-            $ri = $row->getRowIndex();
-            $nombre    = trim((string) $sheet->getCell('A' . $ri)->getValue());
-            $apellidos = trim((string) $sheet->getCell('B' . $ri)->getValue());
-            $email     = trim((string) $sheet->getCell('C' . $ri)->getValue());
-            $grado     = trim((string) $sheet->getCell('D' . $ri)->getValue());
-            $rolesRaw  = trim((string) $sheet->getCell('E' . $ri)->getValue());
-            $materiaRaw = trim((string) $sheet->getCell('F' . $ri)->getValue());
-            $password  = trim((string) $sheet->getCell('G' . $ri)->getValue());
-
-            if ($nombre === '' && $apellidos === '') continue;
-            if ($nombre === '') { $errores[] = "Fila {$ri}: Nombre vacío."; continue; }
-
-            $subject = $this->parseSubject($materiaRaw);
-            $roles   = $this->parseRoles($rolesRaw);
-
-            $teacher = $school->teachers()->create([
-                'name'         => $nombre,
-                'last_name'    => $apellidos,
-                'email'        => $email ?: null,
-                'grade'        => $grado ?: null,
-                'subject'      => $subject,
-                'mee_username' => $email ?: null,
-                'mee_password' => $password ?: null,
-            ]);
-
-            foreach ($roles as $role) {
-                $teacher->roles()->firstOrCreate(['role' => $role]);
-            }
-
-            $importados++;
+            return redirect()->route('schools.teachers.index', $school)
+                ->with('error', 'No se pudo leer el archivo. Usa la plantilla de docentes e inténtalo de nuevo.');
         }
 
-        $msg = "{$importados} docente(s) importados correctamente.";
-        if (!empty($errores)) {
-            $msg .= ' Errores: ' . implode('; ', $errores);
+        if ($leido['docentes'] === []) {
+            return redirect()->route('schools.teachers.index', $school)
+                ->with('error', 'No encontré docentes en la hoja «Docentes» del archivo. ' . implode(' ', $leido['errores']));
         }
 
-        if ($importados > 0) {
-            ActivityLog::log('docente', "Importación masiva: $importados docente(s) registrados", $school->id, '👨‍🏫');
-        }
+        $token = (string) Str::uuid();
+        Storage::disk('local')->put(
+            "importaciones/docentes-{$token}.json",
+            json_encode(['school_id' => $school->id, 'docentes' => $leido['docentes']], JSON_UNESCAPED_UNICODE)
+        );
 
-        return redirect()->route('schools.teachers.index', $school)->with('success', $msg);
+        $clasificados = $importacion->clasificar($school, $leido['docentes']);
+        $avisosConfirmacion = $importacion->avisosContraColegio($school, $clasificados);
+
+        return view('teachers.import-preview', [
+            'school'             => $school,
+            'token'              => $token,
+            'docentes'           => $clasificados,
+            'errores'            => $leido['errores'],
+            'avisosConfirmacion' => $avisosConfirmacion,
+        ]);
     }
 
-    public function downloadTemplate()
+    /** Paso 2: guarda lo que se mostró en la vista previa. */
+    public function confirmarImportacion(Request $request, School $school, ImportacionDocentes $importacion)
     {
-        $spreadsheet = new Spreadsheet();
-        $sheet = $spreadsheet->getActiveSheet();
-        $sheet->setTitle('Docentes');
-
-        $headers = ['Nombre', 'Apellidos', 'Email', 'Grado', 'Rol', 'Materia', 'Contraseña MEE'];
-        foreach ($headers as $i => $h) {
-            $col = chr(65 + $i);
-            $sheet->setCellValue("{$col}1", $h);
+        if ($redirect = $this->bloqueadoPorInactivo($school)) {
+            return $redirect;
         }
 
-        $sheet->getStyle('A1:G1')->applyFromArray([
-            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
-            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'C0392B']],
-            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER],
+        $request->validate([
+            'token' => 'required|uuid',
+            'modo'  => 'required|in:solo_nuevos,agregar,reemplazar',
         ]);
 
-        // Example rows
-        $examples = [
-            ['María', 'González López', 'maria@colegio.com', '1°', 'Docente', 'ELT', 'pass123'],
-            ['Carlos', 'Ramírez Torres', 'carlos@colegio.com', '2°', 'Coordinador Inglés,Docente', 'ELT', 'pass456'],
-            ['Ana', 'Flores Ruiz', 'ana@colegio.com', '', 'Director General', 'ninguno', ''],
-        ];
-        foreach ($examples as $ri => $row) {
-            foreach ($row as $ci => $val) {
-                $col = chr(65 + $ci);
-                $sheet->setCellValue("{$col}" . ($ri + 2), $val);
-            }
+        $disco = Storage::disk('local');
+        $ruta = "importaciones/docentes-{$request->token}.json";
+
+        if (!$disco->exists($ruta)) {
+            return redirect()->route('schools.teachers.index', $school)
+                ->with('error', 'La vista previa ya expiró. Vuelve a subir el archivo.');
         }
 
-        // Roles note
-        $roles = implode(', ', array_values(Teacher::ROLES));
-        $sheet->setCellValue('A6', 'Roles disponibles: ' . $roles);
-        $sheet->mergeCells('A6:G6');
-        $sheet->getStyle('A6')->getFont()->setItalic(true)->getColor()->setRGB('888888');
+        $datos = json_decode($disco->get($ruta), true);
+        abort_unless(($datos['school_id'] ?? null) === $school->id, 403);
 
-        // Subjects note
-        $sheet->setCellValue('A7', 'Materias disponibles: ECA (Español), ELT (Inglés), ambos, ninguno');
-        $sheet->mergeCells('A7:G7');
-        $sheet->getStyle('A7')->getFont()->setItalic(true)->getColor()->setRGB('888888');
+        $conteo = $importacion->aplicar($school, $datos['docentes'], $request->modo);
+        $disco->delete($ruta);
 
-        // Column widths
-        foreach (['A' => 20, 'B' => 22, 'C' => 28, 'D' => 12, 'E' => 35, 'F' => 14, 'G' => 18] as $col => $w) {
-            $sheet->getColumnDimension($col)->setWidth($w);
+        $msg = "{$conteo['nuevos']} docente(s) nuevos registrados";
+        if ($conteo['actualizados']) {
+            $msg .= ", {$conteo['actualizados']} actualizados";
+        }
+        if ($conteo['omitidos']) {
+            $msg .= ", {$conteo['omitidos']} ya existían y se omitieron";
+        }
+
+        if ($conteo['nuevos'] || $conteo['actualizados']) {
+            ActivityLog::log('docente', "Importación masiva en {$school->name}: {$conteo['nuevos']} nuevo(s), {$conteo['actualizados']} actualizado(s)", $school->id, '👨‍🏫');
+        }
+
+        return redirect()->route('schools.teachers.index', $school)->with('success', $msg . '.');
+    }
+
+    public function downloadTemplate(Request $request, PlantillaDocentes $plantilla)
+    {
+        // Desde un colegio, la plantilla incluye sus clases tal como las llama
+        $school = $request->filled('colegio') ? School::find($request->integer('colegio')) : null;
+        if ($school && !AccesoColegios::puedeGestionar($request->user(), $school)) {
+            $school = null;
         }
 
         $tempFile = tempnam(sys_get_temp_dir(), 'tpl_');
-        (new Xlsx($spreadsheet))->save($tempFile);
+        (new Xlsx($plantilla->crear($school)))->save($tempFile);
 
         return response()->download($tempFile, 'plantilla-docentes.xlsx', [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -237,47 +261,63 @@ class TeacherController extends Controller
 
     // ── Helpers privados ────────────────────────────────────────────────
 
-    private function parseRoles(string $raw): array
+    private function validar(Request $request): void
     {
-        if ($raw === '') return ['docente'];
-
-        $aliases = [
-            'docente'              => 'docente',
-            'director general'     => 'director_general',
-            'director de nivel'    => 'director_nivel',
-            'director nivel'       => 'director_nivel',
-            'coordinador'          => 'coordinador',
-            'dueño'                => 'dueno',
-            'dueno'                => 'dueno',
-            'administrador mee'    => 'admin_mee',
-            'admin mee'            => 'admin_mee',
-            'coordinador inglés'   => 'coord_ingles',
-            'coordinador ingles'   => 'coord_ingles',
-            'coordinador español'  => 'coord_espanol',
-            'coordinador espanol'  => 'coord_espanol',
-        ];
-
-        $roles = [];
-        foreach (explode(',', $raw) as $part) {
-            $key = mb_strtolower(trim($part));
-            $key = str_replace(['á','é','í','ó','ú','ñ'], ['a','e','i','o','u','n'], $key);
-            // Try normalized alias first, then direct DB key
-            $resolved = $aliases[$key] ?? (array_key_exists($key, Teacher::ROLES) ? $key : null);
-            if ($resolved) $roles[] = $resolved;
-        }
-
-        return $roles ?: ['docente'];
+        $request->validate([
+            'name'              => 'required|string|max:255',
+            'last_name'         => 'required|string|max:255',
+            'email'             => 'nullable|email',
+            'roles'             => 'nullable|array',
+            'roles.*'           => 'string',
+            'niveles'           => 'nullable|array',
+            'niveles.*'         => 'array',
+            'niveles.*.*'       => 'string|max:50',
+            'subject'           => 'nullable|string|in:auto,ECA,ELT,ambos,ninguno',
+            'grade'             => 'nullable|string|max:100',
+            'bloques'           => 'nullable|array|max:60',
+            'bloques.*.level'   => 'nullable|string|max:100',
+            'bloques.*.subject' => 'nullable|string|max:120',
+            'bloques.*.clases'  => 'nullable|string|max:500',
+        ]);
     }
 
-    private function parseSubject(string $raw): string
+    /** Convierte los bloques "nivel + materia + grados y grupos" del formulario en clases. */
+    private function clasesDelFormulario(Request $request): array
     {
-        $aliases = [
-            'eca' => 'ECA', 'español' => 'ECA', 'espanol' => 'ECA',
-            'elt' => 'ELT', 'inglés' => 'ELT', 'ingles' => 'ELT',
-            'ambos' => 'ambos', 'both' => 'ambos',
-        ];
-        $key = mb_strtolower(trim($raw));
-        $key = str_replace(['á','é','í','ó','ú','ñ'], ['a','e','i','o','u','n'], $key);
-        return $aliases[$key] ?? 'ninguno';
+        $bloques = $request->input('bloques', []);
+        // Compatibilidad: formulario antiguo con un solo campo "grado"
+        if ($bloques === [] && $request->filled('grade')) {
+            $bloques = [['clases' => $request->input('grade')]];
+        }
+
+        $clases = [];
+        foreach ($bloques as $bloque) {
+            $nivel = trim((string) ($bloque['level'] ?? ''));
+            $materia = trim((string) ($bloque['subject'] ?? ''));
+            $leido = Clases::parsear($bloque['clases'] ?? '');
+            $nivel = $nivel !== '' ? $nivel : (string) $leido['nivel'];
+            $grupos = $leido['clases'];
+            if ($grupos === [] && ($nivel !== '' || $materia !== '')) {
+                $grupos = [['grade' => '', 'group' => '']];
+            }
+            foreach ($grupos as $g) {
+                $clases[] = ['level' => $nivel, 'grade' => $g['grade'], 'group' => $g['group'], 'subject' => $materia];
+            }
+        }
+
+        return Clases::unicas($clases);
+    }
+
+    private function datos(Request $request, array $clases): array
+    {
+        $datos = $request->only(['name', 'last_name', 'email', 'mee_username', 'mee_password']);
+
+        $area = $request->input('subject');
+        if ($area === null || $area === 'auto') {
+            $area = Teacher::areaDesdeMaterias(array_column($clases, 'subject'));
+        }
+        $datos['subject'] = $area;
+
+        return $datos;
     }
 }

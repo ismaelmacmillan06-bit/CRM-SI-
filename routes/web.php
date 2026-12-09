@@ -78,6 +78,7 @@ Route::middleware(['auth', 'verificar.acceso'])->group(function () {
     Route::get('alumnos-docentes', [AlumnosDocentesController::class, 'index'])->name('alumnos-docentes.index');
     Route::get('alumnos-docentes/buscar', [AlumnosDocentesController::class, 'buscar'])->name('alumnos-docentes.buscar');
     Route::get('alumnos-docentes/exportar', [AlumnosDocentesController::class, 'exportar'])->name('alumnos-docentes.exportar');
+    Route::get('alumnos-docentes/colegio/{colegio}', [AlumnosDocentesController::class, 'colegio'])->name('alumnos-docentes.colegio');
 
     // Avance Colegios — cards de progreso que antes vivían en el Dashboard
     Route::get('avance-colegios', [AvanceColegiosController::class, 'index'])->name('avance-colegios.index');
@@ -88,6 +89,8 @@ Route::middleware(['auth', 'verificar.acceso'])->group(function () {
         ->shallow();
     Route::post('schools/{school}/teachers/import', [TeacherController::class, 'importarMasivo'])
         ->name('schools.teachers.import');
+    Route::post('schools/{school}/teachers/import-confirm', [TeacherController::class, 'confirmarImportacion'])
+        ->name('schools.teachers.import-confirm');
     Route::delete('schools/{school}/teachers', [TeacherController::class, 'destroyAll'])
         ->name('schools.teachers.destroy-all');
     Route::get('teachers/template', [TeacherController::class, 'downloadTemplate'])

@@ -198,6 +198,41 @@ class FormatoEntregaTest extends TestCase
         }
     }
 
+    public function test_it_groups_every_subject_and_group_under_each_teacher(): void
+    {
+        $user = User::factory()->create();
+        $consultant = Consultant::create(['user_id' => $user->id]);
+        $school = School::create(['name' => 'Colegio multi', 'status' => 'activo', 'consultant_id' => $consultant->id]);
+        $school->services()->attach(\App\Models\SchoolServiceType::where('name', 'Global Educa')->value('id'));
+        $teacher = $school->teachers()->create(['name' => 'Laura', 'last_name' => 'Perez', 'email' => 'laura@example.test', 'mee_password' => 'x']);
+        $clases = [];
+        foreach ([['Español', '1'], ['Español', '2'], ['Química', '3']] as [$materia, $grado]) {
+            foreach (['A', 'B'] as $grupo) {
+                $clases[] = ['level' => 'Secundaria', 'grade' => $grado, 'group' => $grupo, 'subject' => $materia];
+            }
+        }
+        $clases[] = ['level' => 'Primaria', 'grade' => '5', 'group' => 'A', 'subject' => 'Computación'];
+        $teacher->guardarClases($clases);
+
+        $response = app(FormatoEntregaController::class)->download($school, Request::create('/?tipo=docentes', 'GET'));
+        $path = $response->getFile()->getPathname();
+        try {
+            $libro = IOFactory::load($path);
+            $hoja = $libro->getSheet(0);
+            $leer = fn (int $fila) => array_map(fn ($c) => $hoja->getCell($c . $fila)->getValue(), ['F', 'G', 'H', 'I']);
+
+            $this->assertSame('Concentrado de docentes   |   1 docente', $hoja->getCell('C3')->getValue());
+            $this->assertSame(['Primaria', '5', 'A', 'Curricular'], $leer(7));
+            $this->assertSame(['Secundaria', '1, 2', 'A, B', 'Español'], $leer(8));
+            $this->assertSame(['3', 'A, B', 'Química'], array_slice($leer(9), 1));
+            $this->assertContains('A7:A9', $hoja->getMergeCells());
+            $this->assertContains('F8:F9', $hoja->getMergeCells());
+            $this->assertSame('Español', $libro->getSheetByName('Docentes - Secundaria 1°A')->getCell('I7')->getValue());
+        } finally {
+            @unlink($path);
+        }
+    }
+
     public function test_it_exports_teachers_by_grade_with_student_compatible_columns(): void
     {
         $user = User::factory()->create();
@@ -262,17 +297,20 @@ class FormatoEntregaTest extends TestCase
             $this->assertSame('Concentrado de docentes   |   2 docentes', $teacherSummary->getCell('C3')->getValue());
             $this->assertSame('Listado de docentes   |   Grado 1°A   |   1 docente', $teacherWorkbook->getSheet(1)->getCell('C3')->getValue());
             $this->assertSame('Listado de docentes   |   Grado 2   |   1 docente', $teacherWorkbook->getSheet(2)->getCell('C3')->getValue());
-            $this->assertSame(['Nombre', 'Apellido paterno', 'Apellido materno', 'Usuario', 'Contraseña', 'Grado', 'Grupo', 'Género'], array_map(
+            $this->assertSame(['Nombre', 'Apellido paterno', 'Apellido materno', 'Usuario', 'Contraseña', 'Nivel', 'Grado', 'Grupo', 'Materia', 'Género'], array_map(
                 fn (string $column) => $teacherSummary->getCell($column . '6')->getValue(),
-                range('A', 'H'),
+                range('A', 'J'),
             ));
-            $this->assertSame('maria@example.test', $teacherSummary->getCell('D7')->getValue());
-            $this->assertSame('1', $teacherSummary->getCell('F7')->getValue());
-            $this->assertSame('A', $teacherSummary->getCell('G7')->getValue());
-            $this->assertSame('Femenino', $teacherSummary->getCell('H7')->getValue());
+            $this->assertSame('maria.mee', $teacherSummary->getCell('D7')->getValue());
+            // Captura anterior (solo "1°A"): el nivel sale de los alumnos y la materia del área
+            $this->assertSame('Primaria', $teacherSummary->getCell('F7')->getValue());
+            $this->assertSame('1', $teacherSummary->getCell('G7')->getValue());
+            $this->assertSame('A', $teacherSummary->getCell('H7')->getValue());
+            $this->assertSame('Inglés', $teacherSummary->getCell('I7')->getValue());
+            $this->assertSame('Femenino', $teacherSummary->getCell('J7')->getValue());
             $this->assertNull($teacherSummary->getCell('E7')->getValue());
-            $this->assertSame('2', $teacherSummary->getCell('F8')->getValue());
-            $this->assertNull($teacherSummary->getCell('G8')->getValue());
+            $this->assertSame('2', $teacherSummary->getCell('G8')->getValue());
+            $this->assertNull($teacherSummary->getCell('H8')->getValue());
         } finally {
             @unlink($teacherPath);
         }

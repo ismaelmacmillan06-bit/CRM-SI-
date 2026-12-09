@@ -9,7 +9,7 @@
         🚀 Avance Colegios
     </h2>
     <p style="font-size:13px; color:var(--text-muted); margin:4px 0 0">
-        Progreso general de cada colegio, credenciales de Administrador MEE y bundles adoptados.
+        Progreso general de cada colegio, ID Nexus, credenciales de Administrador MEE y bundles adoptados.
     </p>
 </div>
 
@@ -17,7 +17,7 @@
 <div class="card" style="margin-bottom:20px">
     <div class="card-body" style="padding:16px 24px; display:flex; gap:12px; flex-wrap:wrap; align-items:center">
         <input type="text" id="buscador-colegios" class="form-control"
-               placeholder="🔍 Buscar por nombre, consultor o estado..."
+               placeholder="🔍 Buscar por nombre, consultor, estado o ID Nexus..."
                style="max-width:320px; flex:1; min-width:200px">
 
         <div style="display:flex; align-items:center; gap:8px; flex:1; min-width:200px">
@@ -66,8 +66,18 @@
     .avance-ir-btn:hover { box-shadow:0 6px 16px rgba(226,35,26,.4); filter:brightness(1.05); }
     .avance-ir-btn svg { transition:transform .18s; }
     .avance-ir-btn:hover svg { transform:translateX(3px); }
+
+    /* Todas las tarjetas miden lo mismo: mismo ancho (aun al filtrar) y mismo alto en todos los renglones */
+    #colegios-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 300px), 1fr)); grid-auto-rows:1fr; gap:18px; }
+    .avance-card { min-width:0; }
+    .av-nombre { min-width:0; height:2.6em; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere;
+        font-family:'Bricolage Grotesque',sans-serif; font-weight:700; font-size:16px; color:var(--text); line-height:1.3; }
+    .av-linea { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    /* Con varios administradores la lista se desplaza dentro de su recuadro */
+    .av-admins { max-height:118px; overflow-y:auto; scrollbar-width:thin; }
+    .av-niveles { display:flex; gap:5px; flex-wrap:wrap; max-height:48px; overflow-y:auto; scrollbar-width:thin; }
 </style>
-<div id="colegios-grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:18px">
+<div id="colegios-grid">
     @php
         $nivelColors = [
             'Maternal'      => '#f59e0b',
@@ -75,7 +85,9 @@
             'Primaria'      => '#2563eb',
             'Secundaria'    => '#059669',
             'Preparatoria'  => '#dc2626',
+            'Bachillerato'  => '#dc2626',
             'Licenciatura'  => '#0d1117',
+            'Universidad'   => '#0d1117',
         ];
         $estadoColors = [
             'activo'    => ['bg' => '#f0fdf4', 'text' => '#16a34a'],
@@ -101,22 +113,20 @@
          data-consultor="{{ strtolower($consultorDigital ?? '') }}"
          data-estado="{{ strtolower($school->state ?? $school->city ?? '') }}"
          data-series="{{ $schoolSeries }}"
+         data-nexus="{{ strtolower($school->nexus_id ?? '') }}"
          data-pct="{{ $pct }}"
          style="display:flex; flex-direction:column; min-height:280px; overflow:hidden; border-radius:14px;">
 
         <div style="padding:18px 20px 14px">
             <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:10px">
-                <div style="font-family:'Bricolage Grotesque',sans-serif; font-weight:700; font-size:16px;
-                            color:var(--text); line-height:1.3">
-                    {{ $school->name }}
-                </div>
+                <div class="av-nombre" title="{{ $school->name }}">{{ $school->name }}</div>
                 <span style="flex-shrink:0; font-size:11px; font-weight:700; padding:4px 10px; border-radius:999px;
                              background:{{ $estado['bg'] }}; color:{{ $estado['text'] }}; white-space:nowrap">
                     {{ ucfirst($school->status ?? 'inactivo') }}
                 </span>
             </div>
             <div style="font-size:12px; color:var(--text-muted); margin-top:4px; display:flex; align-items:center; gap:4px">
-                📍 {{ $school->state ?? $school->city ?? 'Sin estado' }}
+                📍 <span class="av-linea">{{ $school->state ?? $school->city ?? 'Sin estado' }}</span>
             </div>
         </div>
 
@@ -124,26 +134,42 @@
 
             <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;
                         padding:10px 12px; background:var(--surface2); border-radius:10px">
-                <span style="font-size:12px; color:var(--text-muted); display:flex; align-items:center; gap:6px">
+                <span style="font-size:12px; color:var(--text-muted); display:flex; align-items:center; gap:6px; white-space:nowrap">
                     👤 Consultor Digital
                 </span>
-                <span style="font-size:12.5px; font-weight:700; color:var(--text); text-align:right">
+                <span class="av-linea" title="{{ $consultorDigital }}" style="font-size:12.5px; font-weight:700; color:var(--text); text-align:right">
                     {{ $consultorDigital ?? '—' }}
                 </span>
             </div>
 
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;
+                        padding:7px 12px; border:1px solid var(--border); border-radius:10px">
+                <span style="font-size:12px; color:var(--text-muted); white-space:nowrap">🆔 ID Nexus</span>
+                @if($school->nexus_id)
+                <div style="display:flex; align-items:center; gap:2px; min-width:0">
+                    <span title="{{ $school->nexus_id }}" style="font-family:monospace; font-size:12.5px; font-weight:600; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap">{{ $school->nexus_id }}</span>
+                    <button type="button" class="avance-copy-btn" onclick="copiarTexto(this, {{ json_encode($school->nexus_id) }})" title="Copiar ID Nexus" aria-label="Copiar ID Nexus">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                    </button>
+                </div>
+                @else
+                <span style="font-size:12.5px; color:var(--text-muted); line-height:21px">Sin registrar</span>
+                @endif
+            </div>
+
             @if($school->meeAdmins->count())
-            <div style="border:1px solid var(--border); border-radius:10px; overflow:hidden">
+            <div style="border:1px solid var(--border); border-radius:10px; overflow:hidden; flex-shrink:0">
                 <div style="padding:7px 12px; background:var(--surface2); font-size:10.5px; font-weight:700;
                             text-transform:uppercase; letter-spacing:.5px; color:var(--text-muted)">
-                    🔐 Administrador MEE
+                    🔐 Administrador MEE{{ $school->meeAdmins->count() > 1 ? ' (' . $school->meeAdmins->count() . ')' : '' }}
                 </div>
+                <div class="av-admins">
                 @foreach($school->meeAdmins as $admin)
                 <div style="padding:9px 12px; font-size:12px; {{ !$loop->last ? 'border-bottom:1px dashed var(--border)' : '' }}">
                     <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:5px">
                         <span style="color:var(--text-muted); white-space:nowrap">Usuario</span>
                         <div style="display:flex; align-items:center; gap:2px; min-width:0">
-                            <span style="font-family:monospace; font-weight:600; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap">{{ $admin->username }}</span>
+                            <span style="font-family:monospace; font-weight:600; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap" title="{{ $admin->username }}">{{ $admin->username }}</span>
                             <button type="button" class="avance-copy-btn" onclick="copiarTexto(this, {{ json_encode($admin->username) }})" title="Copiar usuario">
                                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                             </button>
@@ -152,7 +178,7 @@
                     <div style="display:flex; align-items:center; justify-content:space-between; gap:8px">
                         <span style="color:var(--text-muted); white-space:nowrap">Contraseña</span>
                         <div style="display:flex; align-items:center; gap:2px; min-width:0">
-                            <span style="font-family:monospace; font-weight:600; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap">{{ $admin->password_plain }}</span>
+                            <span style="font-family:monospace; font-weight:600; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap" title="{{ $admin->password_plain }}">{{ $admin->password_plain }}</span>
                             <button type="button" class="avance-copy-btn" onclick="copiarTexto(this, {{ json_encode($admin->password_plain) }})" title="Copiar contraseña">
                                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                             </button>
@@ -160,6 +186,7 @@
                     </div>
                 </div>
                 @endforeach
+                </div>
             </div>
             @endif
 
@@ -179,7 +206,7 @@
             </div>
 
             @if($school->schoolLevels->isNotEmpty())
-            <div style="display:flex; gap:5px; flex-wrap:wrap">
+            <div class="av-niveles">
                 @foreach($school->schoolLevels as $sl)
                     @php $nc = $nivelColors[$sl->level->name ?? ''] ?? '#6b7280'; @endphp
                     <span style="font-size:10.5px; font-weight:700; padding:3px 10px; border-radius:999px;
@@ -245,10 +272,11 @@ function aplicarFiltros() {
         const nombre    = card.dataset.nombre    || '';
         const consultor = card.dataset.consultor || '';
         const estado    = card.dataset.estado    || '';
+        const nexus     = card.dataset.nexus     || '';
         let seriesCard  = [];
         try { seriesCard = JSON.parse(card.dataset.series || '[]'); } catch(e) {}
 
-        const matchTexto = !query || nombre.includes(query) || consultor.includes(query) || estado.includes(query);
+        const matchTexto = !query || nombre.includes(query) || consultor.includes(query) || estado.includes(query) || nexus.includes(query);
         const matchSerie = !serie || seriesCard.includes(serie);
 
         if (matchTexto && matchSerie) {
@@ -293,6 +321,24 @@ function ordenarCards() {
     }
     cards.forEach(card => grid.appendChild(card));
 }
+
+// El alto de la tarjeta más grande se fija para todas: filtrar u ordenar no cambia su tamaño
+function igualarAlto() {
+    const grid = document.getElementById('colegios-grid');
+    const cards = [...grid.querySelectorAll('.school-card')];
+    if (!cards.length) return;
+    const ocultas = cards.map(c => c.style.display);
+    cards.forEach(c => { c.style.display = ''; });
+    grid.style.gridAutoRows = '';
+    const alto = Math.max(...cards.map(c => c.offsetHeight));
+    grid.style.gridAutoRows = alto + 'px';
+    cards.forEach((c, i) => { c.style.display = ocultas[i]; });
+}
+let anchoPrevio = 0;
+new ResizeObserver(([e]) => {
+    if (Math.round(e.contentRect.width) !== anchoPrevio) { anchoPrevio = Math.round(e.contentRect.width); igualarAlto(); }
+}).observe(document.getElementById('colegios-grid'));
+document.fonts?.ready.then(igualarAlto);
 
 // Si venimos del mapa del Dashboard con ?q=estado, precargar el buscador
 (function() {

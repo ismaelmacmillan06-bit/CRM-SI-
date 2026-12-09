@@ -66,7 +66,7 @@ class DashboardController extends Controller
         $teacherScope = fn($q) => $q->whereHas('teacher', fn($tq) => $tq->whereIn('school_id', $activeSchoolIds));
 
         $totalDirectores = $teacherScope(
-            TeacherRole::whereIn('role', ['director_general', 'director_nivel'])
+            TeacherRole::whereIn('role', \App\Models\Teacher::ROLES_DIRECTIVOS)
         )->count();
 
         $totalAdminsMee = $teacherScope(

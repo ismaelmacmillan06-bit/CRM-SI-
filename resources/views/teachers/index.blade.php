@@ -172,30 +172,35 @@
         .dc-lista { padding:10px; gap:14px; }
     }
 </style>
+<style>
+    .dc-paginas nav p { display:none; } /* el "Showing … results" en inglés de Laravel: ya va arriba en español */
+    .dc-paginas { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-top:16px; font-size:13px; color:var(--text-muted); }
+</style>
 @include('teachers._compacta')
 
 @if($teachers->isNotEmpty())
 <div class="card" style="margin-bottom:20px">
     <div class="card-body" style="padding:16px 24px">
-        <div class="dc-barra">
-            <input type="search" id="f-texto" class="form-control" placeholder="🔍 Buscar por nombre, correo o usuario..." autocomplete="off">
-            <select id="f-nivel" class="form-control" aria-label="Nivel">
+        {{-- Los filtros buscan entre TODOS los docentes del colegio (en el servidor) y la lista va por páginas --}}
+        <form class="dc-barra" id="dc-filtros" method="GET" action="{{ route('schools.teachers.index', $school) }}">
+            <input type="search" id="f-texto" name="q" value="{{ $filtros['q'] }}" class="form-control" placeholder="🔍 Buscar por nombre, correo o usuario..." autocomplete="off">
+            <select id="f-nivel" name="nivel" class="form-control" aria-label="Nivel">
                 <option value="">Todos los niveles</option>
-                @foreach($niveles as $n)<option>{{ $n }}</option>@endforeach
+                @foreach($niveles as $n)<option @selected($filtros['nivel'] === $n)>{{ $n }}</option>@endforeach
             </select>
-            <select id="f-materia" class="form-control" aria-label="Materia">
+            <select id="f-materia" name="materia" class="form-control" aria-label="Materia">
                 <option value="">Todas las materias</option>
-                @foreach($materias as $m)<option>{{ $m }}</option>@endforeach
+                @foreach($materias as $m)<option @selected($filtros['materia'] === $m)>{{ $m }}</option>@endforeach
             </select>
-            <select id="f-grupo" class="form-control" aria-label="Grado y grupo">
+            <select id="f-grupo" name="grupo" class="form-control" aria-label="Grado y grupo">
                 <option value="">Todos los grados y grupos</option>
-                @foreach($grupos as $g)<option>{{ $g }}</option>@endforeach
+                @foreach($grupos as $g)<option @selected($filtros['grupo'] === $g)>{{ $g }}</option>@endforeach
             </select>
             <div class="dc-vistas">
                 <button type="button" class="btn btn-primary btn-sm dc-vista" data-vista="docentes" aria-pressed="true">🗂 Tarjetas</button>
                 <button type="button" class="btn btn-secondary btn-sm dc-vista" data-vista="tabla" aria-pressed="false">📋 Tabla</button>
             </div>
-        </div>
+        </form>
     </div>
 </div>
 @endif
@@ -303,12 +308,16 @@
             </article>
             @empty
             <div class="dc-sin">
+                @if($teachers->isNotEmpty())
+                Ningún docente coincide con los filtros. <a href="{{ route('schools.teachers.index', $school) }}">Quitar filtros</a>
+                @else
                 No hay docentes registrados para este colegio.
                 @puedeGestionar($school)
                     @if($school->status !== 'inactivo')
                         <a href="{{ route('schools.teachers.create', $school) }}">Registra el primero</a>
                     @endif
                 @endpuedeGestionar
+                @endif
             </div>
             @endforelse
         </div>
@@ -327,6 +336,14 @@
         @include('teachers._tabla')
     </div>
 </div>
+
+@if($fichas->total() > 0 && ($fichas->hasPages() || $fichas->total() < $teachers->count()))
+<div class="dc-paginas">
+    <span>Mostrando {{ $fichas->firstItem() }}–{{ $fichas->lastItem() }} de {{ $fichas->total() }} docentes
+        @if($fichas->total() < $teachers->count()) (filtrados de {{ $teachers->count() }}) @endif</span>
+    {{ $fichas->onEachSide(1)->links() }}
+</div>
+@endif
 
 <div class="dc-vacio card" id="dc-vacio">Ningún docente coincide con los filtros.</div>
 
@@ -481,6 +498,17 @@
     });
     document.querySelectorAll('#vista-tabla .dt-item').forEach(acomodar);
     Object.values(f).forEach(el => el.addEventListener('input', filtrar));
+    // Además, se pide al servidor la lista filtrada (busca entre todos los docentes, no solo en esta página)
+    const formFiltros = document.getElementById('dc-filtros');
+    let esperaFiltro;
+    [f.nivel, f.materia, f.grupo].forEach(el => el.addEventListener('change', () => formFiltros.requestSubmit()));
+    f.texto.addEventListener('input', () => { clearTimeout(esperaFiltro); esperaFiltro = setTimeout(() => formFiltros.requestSubmit(), 600); });
+    formFiltros.addEventListener('submit', () => {
+        // Sin parámetros vacíos en la liga
+        formFiltros.querySelectorAll('[name]').forEach(el => { el.disabled = el.value === ''; });
+    });
+    if (f.texto.value) { f.texto.focus(); f.texto.setSelectionRange(f.texto.value.length, f.texto.value.length); }
+    filtrar();
     if (guardada() === 'tabla') cambiarVista('tabla');
 })();
 </script>

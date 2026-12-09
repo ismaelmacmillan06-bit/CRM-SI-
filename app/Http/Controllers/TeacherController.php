@@ -19,7 +19,10 @@ class TeacherController extends Controller
 {
     use BloqueaColegioInactivo;
 
-    public function index(School $school)
+    /** Docentes por página: con cientos de docentes, dibujarlos todos de golpe agota la memoria. */
+    private const POR_PAGINA = 50;
+
+    public function index(Request $request, School $school)
     {
         $teachers = $school->teachers()->with(['roles', 'assignments'])
             ->orderBy('name')->orderBy('last_name')->get();
@@ -29,7 +32,8 @@ class TeacherController extends Controller
         $grupos = [];
         $sinClases = 0;
 
-        $fichas = $teachers->map(function (Teacher $t) use ($school, &$porClase, &$materias, &$grupos, &$sinClases) {
+        // Primero solo lo necesario para filtrar y contar (todos los docentes)...
+        $todas = $teachers->map(function (Teacher $t) use (&$porClase, &$materias, &$grupos, &$sinClases) {
             $clases = $t->clases();
             $nombre = trim($t->name . ' ' . $t->last_name);
             $puestos = $t->puestos();
@@ -57,10 +61,8 @@ class TeacherController extends Controller
                 'teacher' => $t,
                 'nombre'  => $nombre,
                 'clases'  => $clases,
-                'grupos'  => Clases::agrupar($clases),
                 'puestos' => $puestos,
                 'nivelesPuesto' => $nivelesPuesto,
-                'cred'    => $t->datosCredenciales($school->name),
                 'filtro'  => [
                     'texto'    => mb_strtolower($nombre . ' ' . $t->email . ' ' . $t->mee_username),
                     'clases'   => array_merge(array_map(fn ($c) => [
@@ -78,14 +80,56 @@ class TeacherController extends Controller
         }
         unset($lista);
 
-        $niveles = $fichas->flatMap(fn ($f) => array_merge(array_column($f['grupos'], 'nivel'), $f['nivelesPuesto']))->unique()
+        $niveles = $todas->flatMap(fn ($f) => array_merge(array_column($f['clases'], 'level'), $f['nivelesPuesto']))
+            ->map(fn ($n) => $n !== '' ? Clases::nivel($n) : Clases::SIN_NIVEL)->unique()
             ->sortBy(fn ($n) => Clases::ordenNivel($n))->values();
         $materias = collect(array_keys($materias))->sort(SORT_NATURAL | SORT_FLAG_CASE)->values();
         $grupos = collect(array_keys($grupos))->sort(SORT_NATURAL | SORT_FLAG_CASE)->values();
         $totalClases = array_sum(array_map('count', $porClase));
 
+        // ...luego los filtros (las mismas reglas que aplica la pantalla) y la página
+        $filtros = [
+            'q'       => trim((string) $request->query('q', '')),
+            'nivel'   => (string) $request->query('nivel', ''),
+            'materia' => (string) $request->query('materia', ''),
+            'grupo'   => (string) $request->query('grupo', ''),
+        ];
+        $sinAcentos = fn ($s) => mb_strtolower(Str::ascii((string) $s));
+        $terminos = array_filter(preg_split('/\s+/', $sinAcentos($filtros['q'])));
+        $filtradas = $todas->filter(function ($f) use ($filtros, $terminos, $sinAcentos) {
+            $texto = $sinAcentos($f['filtro']['texto']);
+            foreach ($terminos as $termino) {
+                if (!str_contains($texto, $termino)) {
+                    return false;
+                }
+            }
+            if ($filtros['nivel'] === '' && $filtros['materia'] === '' && $filtros['grupo'] === '') {
+                return true;
+            }
+
+            // Nivel, materia y grupo deben cumplirse en una misma clase
+            return collect($f['filtro']['clases'])->contains(fn ($c) =>
+                ($filtros['nivel'] === '' || $c[0] === $filtros['nivel'])
+                && ($filtros['materia'] === '' || $c[1] === $filtros['materia'])
+                && ($filtros['grupo'] === '' || $c[2] === $filtros['grupo']));
+        })->values();
+
+        $pagina = max(1, (int) $request->query('page', 1));
+        $ultima = max(1, (int) ceil($filtradas->count() / self::POR_PAGINA));
+        $pagina = min($pagina, $ultima);
+
+        // Lo pesado (grupos y credenciales) solo para los docentes de esta página
+        $fichas = new \Illuminate\Pagination\LengthAwarePaginator(
+            $filtradas->forPage($pagina, self::POR_PAGINA)->map(fn ($f) => $f + [
+                'grupos' => Clases::agrupar($f['clases']),
+                'cred'   => $f['teacher']->datosCredenciales($school->name),
+            ])->values(),
+            $filtradas->count(), self::POR_PAGINA, $pagina,
+            ['path' => $request->url(), 'query' => array_filter($filtros, fn ($v) => $v !== '')]
+        );
+
         return view('teachers.index', compact(
-            'school', 'teachers', 'fichas', 'porClase', 'niveles', 'materias', 'grupos', 'totalClases', 'sinClases'
+            'school', 'teachers', 'fichas', 'porClase', 'niveles', 'materias', 'grupos', 'totalClases', 'sinClases', 'filtros'
         ));
     }
 

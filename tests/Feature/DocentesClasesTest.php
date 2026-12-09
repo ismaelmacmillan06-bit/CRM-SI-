@@ -391,4 +391,27 @@ class DocentesClasesTest extends TestCase
 
         $this->assertDatabaseHas('teachers', ['email' => 'carlos@colegio.mx', 'school_id' => $this->school->id]);
     }
+
+    public function test_teacher_list_is_paginated_and_filters_search_all_teachers(): void
+    {
+        for ($i = 1; $i <= 60; $i++) {
+            $t = $this->school->teachers()->create(['name' => sprintf('Docente%02d', $i), 'last_name' => 'Prueba']);
+            $t->agregarRol('docente');
+            $t->guardarClases([['level' => 'Primaria', 'grade' => '1°', 'group' => 'A', 'subject' => $i === 57 ? 'Inglés' : 'Curricular']]);
+        }
+
+        // Primera página: 50 de 60; el docente 55 no se dibuja hasta la página 2
+        $this->get(route('schools.teachers.index', $this->school))->assertOk()
+            ->assertSee('Mostrando 1–50 de 60 docentes')->assertSee('Docente01')->assertDontSee('Docente55');
+        $this->get(route('schools.teachers.index', [$this->school, 'page' => 2]))->assertOk()
+            ->assertSee('Mostrando 51–60 de 60 docentes')->assertSee('Docente55')->assertDontSee('Docente01');
+
+        // Los filtros buscan entre todos (no solo en la página visible)
+        $this->get(route('schools.teachers.index', [$this->school, 'q' => 'docente58']))->assertOk()
+            ->assertSee('Docente58')->assertDontSee('Docente01');
+        $this->get(route('schools.teachers.index', [$this->school, 'materia' => 'Inglés']))->assertOk()
+            ->assertSee('Docente57')->assertDontSee('Docente56');
+        $this->get(route('schools.teachers.index', [$this->school, 'q' => 'nadie']))->assertOk()
+            ->assertSee('Ningún docente coincide con los filtros');
+    }
 }

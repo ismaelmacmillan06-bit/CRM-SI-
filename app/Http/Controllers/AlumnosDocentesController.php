@@ -7,6 +7,7 @@ use App\Models\School;
 use App\Models\Student;
 use App\Models\Teacher;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
@@ -94,18 +95,23 @@ class AlumnosDocentesController extends Controller
     {
         $schools = School::noInactivos()->withCount('students')->orderBy('name')->get();
 
-        $porColegio = Student::select('school_id', 'level')->get()->groupBy('school_id');
+        // Conteo agrupado en la BD (antes se cargaban todos los alumnos uno por uno)
+        $porColegio = Student::toBase()
+            ->select('school_id', 'level', DB::raw('COUNT(*) as total'))
+            ->groupBy('school_id', 'level')
+            ->get()
+            ->groupBy('school_id');
 
         return $schools->map(function ($school) use ($porColegio) {
             $conteos = array_fill_keys(self::niveles(), 0);
             $otros   = 0;
 
-            foreach ($porColegio->get($school->id, collect()) as $student) {
-                $canonico = Niveles::canonico($student->level);
+            foreach ($porColegio->get($school->id, collect()) as $grupo) {
+                $canonico = Niveles::canonico($grupo->level);
                 if ($canonico !== null) {
-                    $conteos[$canonico]++;
+                    $conteos[$canonico] += (int) $grupo->total;
                 } else {
-                    $otros++;
+                    $otros += (int) $grupo->total;
                 }
             }
 

@@ -253,7 +253,11 @@ class SesionesTest extends TestCase
         $response->assertSee('Sesiones');
         $response->assertSee('id="modal-visitas"', false);
         $response->assertSee('filtro-producto-dash', false);
-        $response->assertSee('Colegio de prueba');
+
+        // Las filas del modal se piden al abrirlo
+        $this->get(route('dashboard', ['detalle' => 'visitas']))->assertOk()
+            ->assertSee('Colegio de prueba')
+            ->assertSee('fila-sesion-dash', false);
     }
 
     public function test_reporte_master_exports_sesiones_sheet_with_new_columns(): void

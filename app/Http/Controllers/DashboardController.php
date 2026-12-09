@@ -28,6 +28,11 @@ class DashboardController extends Controller
 
     public function index()
     {
+        // Contenido de un modal (Tickets / Sesiones / Acción de arranque), pedido al abrirlo
+        if (request()->filled('detalle')) {
+            return $this->detalle((string) request('detalle'));
+        }
+
         $schoolIds = $this->resolveSchoolIds();
 
         // Scope helper: filtra por schoolIds si aplica (colegios asignados al consultor)
@@ -53,33 +58,9 @@ class DashboardController extends Controller
         $ticketsEnProceso = $schoolScope(Ticket::where('status', 'in_progress'))->count();
         $ticketsResueltos = $schoolScope(Ticket::where('status', 'closed'))->count();
 
-        // Detalle de tickets por status (abiertos / en proceso / resueltos), para el ojito de la card
-        $ticketsBase = fn() => $schoolScope(Ticket::with(['school', 'consultant.user']))
-            ->orderByDesc('created_at');
-
-        $ticketsDetalle = [
-            'abiertos'   => $ticketsBase()->where('status', 'open')->get(),
-            'en_proceso' => $ticketsBase()->where('status', 'in_progress')->get(),
-            'resueltos'  => $ticketsBase()->where('status', 'closed')->get(),
-        ];
-
         // Sesiones
         $visitasPendientes = $schoolScope(Visit::where('status', 'pendiente'))->count();
         $totalVisitas      = $schoolScope(Visit::query())->count();
-
-        // Detalle de sesiones por colegio (pendientes / realizadas), para el ojito de la card
-        $visitasDetalle = [
-            // Las que no tienen fecha programada van al final, no primero
-            'pendientes' => $schoolScope(Visit::with(['school', 'consultant.user']))
-                ->where('status', 'pendiente')
-                ->orderByRaw('scheduled_date IS NULL')
-                ->orderBy('scheduled_date')
-                ->get(),
-            'realizadas' => $schoolScope(Visit::with(['school', 'consultant.user']))
-                ->whereIn('status', ['en_curso', 'terminada'])
-                ->orderByDesc('visit_date')
-                ->get(),
-        ];
 
         // Directores y Admins MEE (via teacher_roles) — excluye colegios inactivos
         $teacherScope = fn($q) => $q->whereHas('teacher', fn($tq) => $tq->whereIn('school_id', $activeSchoolIds));
@@ -188,7 +169,7 @@ class DashboardController extends Controller
         });
 
         // Acciones de arranque: progreso agregado por acción, sumado en todos los colegios
-        ['acciones' => $accionesArranque, 'formatos' => $formatosCapacitaciones, 'detalle' => $accionesDetalle]
+        ['acciones' => $accionesArranque, 'formatos' => $formatosCapacitaciones]
             = $this->computeAccionesArranque($schoolIds);
 
         // Análisis: línea de tiempo de arranque — acciones completadas por día (últimos 30 días)
@@ -196,8 +177,8 @@ class DashboardController extends Controller
 
         return view('dashboard', compact(
             'totalColegiosActivos', 'totalTeachers', 'totalStudents', 'totalConsultants',
-            'ticketsAbiertos', 'ticketsEnProceso', 'ticketsResueltos', 'ticketsDetalle',
-            'visitasPendientes', 'totalVisitas', 'visitasDetalle',
+            'ticketsAbiertos', 'ticketsEnProceso', 'ticketsResueltos',
+            'visitasPendientes', 'totalVisitas',
             'totalDirectores', 'totalAdminsMee',
             'docentesELT', 'docentesECA',
             'colegiosActivos', 'colegiosProspecto', 'colegiosInactivos',
@@ -206,9 +187,55 @@ class DashboardController extends Controller
             'colegiosEntregados', 'colegiosEntregadosLista',
             'colegiosPorNivel', 'colegiosPorServicio',
             'colegiosDocentesRegistrados', 'libroProfesorDetalle',
-            'accionesArranque', 'formatosCapacitaciones', 'accionesDetalle',
+            'accionesArranque', 'formatosCapacitaciones',
             'timelineArranque'
         ));
+    }
+
+    /**
+     * HTML del contenido de un modal del Dashboard, con el mismo alcance de colegios
+     * que las cards (colegios activos del usuario).
+     */
+    private function detalle(string $tipo)
+    {
+        $schoolIds = $this->resolveSchoolIds();
+        $activeSchoolIds = ($schoolIds ? School::noInactivos()->whereIn('id', $schoolIds) : School::noInactivos())->pluck('id');
+        $schoolScope = fn($q) => $q->whereIn('school_id', $activeSchoolIds);
+
+        if ($tipo === 'tickets') {
+            $ticketsBase = fn() => $schoolScope(Ticket::with(['school', 'consultant.user']))
+                ->orderByDesc('created_at');
+            $ticketsDetalle = [
+                'abiertos'   => $ticketsBase()->where('status', 'open')->get(),
+                'en_proceso' => $ticketsBase()->where('status', 'in_progress')->get(),
+                'resueltos'  => $ticketsBase()->where('status', 'closed')->get(),
+            ];
+            return view('partials.dashboard-detalle-tickets', compact('ticketsDetalle'));
+        }
+
+        if ($tipo === 'visitas') {
+            $visitasDetalle = [
+                // Las que no tienen fecha programada van al final, no primero
+                'pendientes' => $schoolScope(Visit::with(['school', 'consultant.user']))
+                    ->where('status', 'pendiente')
+                    ->orderByRaw('scheduled_date IS NULL')
+                    ->orderBy('scheduled_date')
+                    ->get(),
+                'realizadas' => $schoolScope(Visit::with(['school', 'consultant.user']))
+                    ->whereIn('status', ['en_curso', 'terminada'])
+                    ->orderByDesc('visit_date')
+                    ->get(),
+            ];
+            return view('partials.dashboard-detalle-visitas', compact('visitasDetalle'));
+        }
+
+        if ($tipo === 'accion') {
+            $detalle = $this->detalleAccionesArranque($schoolIds, (int) request('id'))
+                ->get((int) request('id'), ['done' => collect(), 'pending' => collect()]);
+            return view('partials.dashboard-detalle-accion', compact('detalle'));
+        }
+
+        abort(404);
     }
 
     // Íconos compartidos por acción de arranque (mismo slug del catálogo `processes`).
@@ -292,7 +319,7 @@ class DashboardController extends Controller
 
     // Progreso agregado por acción de arranque + detalle por colegio (con su consultor digital).
     // Se comparte entre la vista del dashboard y la exportación a Excel.
-    private function computeAccionesArranque($schoolIds): array
+    private function computeAccionesArranque($schoolIds, bool $conDetalle = false): array
     {
         $procesoIconos = self::procesoIconos();
         // Interpola un color de rojo (<=55%) a verde (100%) según el % de avance
@@ -347,9 +374,19 @@ class DashboardController extends Controller
             ];
         });
 
-        // Detalle por colegio/nivel de cada acción de arranque (para el modal del ojito y el
-        // Excel): separa colegios que ya la completaron de los que aún no, con su consultor digital.
-        $accionesDetalle = \DB::table('school_level_process')
+        return [
+            'acciones' => $accionesArranque,
+            'formatos' => $formatosCapacitaciones,
+            // El Dashboard no lo necesita al cargar (el modal lo pide aparte); el Excel sí
+            'detalle'  => $conDetalle ? $this->detalleAccionesArranque($schoolIds) : collect(),
+        ];
+    }
+
+    // Detalle por colegio/nivel de cada acción de arranque (para el modal del ojito y el
+    // Excel): separa colegios que ya la completaron de los que aún no, con su consultor digital.
+    private function detalleAccionesArranque($schoolIds, ?int $processId = null)
+    {
+        return \DB::table('school_level_process')
             ->join('school_level', 'school_level.id', '=', 'school_level_process.school_level_id')
             ->join('schools', 'schools.id', '=', 'school_level.school_id')
             ->join('levels', 'levels.id', '=', 'school_level.level_id')
@@ -360,6 +397,7 @@ class DashboardController extends Controller
             ->leftJoin('consultants', 'consultants.id', '=', 'school_consultants.consultant_id')
             ->leftJoin('users', 'users.id', '=', 'consultants.user_id')
             ->when($schoolIds, fn($q) => $q->whereIn('schools.id', $schoolIds))
+            ->when($processId, fn($q) => $q->where('school_level_process.process_id', $processId))
             ->where('schools.status', '!=', 'inactivo')
             ->select(
                 'school_level_process.process_id',
@@ -378,12 +416,6 @@ class DashboardController extends Controller
                 'done'    => $rows->where('status', 'done')->values(),
                 'pending' => $rows->where('status', '!=', 'done')->values(),
             ]);
-
-        return [
-            'acciones' => $accionesArranque,
-            'formatos' => $formatosCapacitaciones,
-            'detalle'  => $accionesDetalle,
-        ];
     }
 
     public function exportAccionesArranqueExcel()
@@ -392,7 +424,7 @@ class DashboardController extends Controller
         set_time_limit(300);
 
         $schoolIds = $this->resolveSchoolIds();
-        ['acciones' => $accionesArranque, 'detalle' => $accionesDetalle] = $this->computeAccionesArranque($schoolIds);
+        ['acciones' => $accionesArranque, 'detalle' => $accionesDetalle] = $this->computeAccionesArranque($schoolIds, true);
 
         $spreadsheet = new Spreadsheet();
         $spreadsheet->removeSheetByIndex(0);

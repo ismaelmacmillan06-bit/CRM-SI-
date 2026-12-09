@@ -14,7 +14,7 @@ class ConsultantController extends Controller
 {
     public function index()
     {
-        $consultants = Consultant::with('user', 'schoolConsultants')->get();
+        $consultants = Consultant::with('user.roles', 'schoolConsultants')->get();
 
         $conteoPorRol = $consultants
             ->groupBy(fn($c) => $c->user->getRoleNames()->first() ?? 'sin_rol')

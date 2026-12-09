@@ -213,10 +213,43 @@ class FormatoEntregaController extends Controller
 
     public function summaryForSchool(School $school, string $plataforma = 'global-educa'): array
     {
-        $includeGender = $plataforma !== 'frances';
-        $alumnos = $this->studentData($school, false, $includeGender);
-        $docentes = $this->teacherData($school, $includeGender);
+        return $this->summariesForSchools([$school], $plataforma)[$school->id];
+    }
 
+    /**
+     * Resumen del formato de entrega de varios colegios con solo 2 consultas
+     * (antes eran 2 por colegio). Mismo cálculo que summaryForSchool.
+     *
+     * @param  iterable<School>  $schools
+     * @return array<int, array>  por school_id
+     */
+    public function summariesForSchools(iterable $schools, string $plataforma = 'global-educa'): array
+    {
+        $ids = collect($schools)->pluck('id')->all();
+        if ($ids === []) {
+            return [];
+        }
+        $includeGender = $plataforma !== 'frances';
+        // toBase(): filas simples, sin armar un modelo por alumno (miles de registros)
+        $alumnosPorColegio = \App\Models\Student::whereIn('school_id', $ids)->toBase()
+            ->get(['school_id', 'name', 'last_name', 'mee_username', 'mee_password', 'level', 'grade'])
+            ->groupBy('school_id');
+        $docentesPorColegio = \App\Models\Teacher::whereIn('school_id', $ids)->toBase()
+            ->get(['school_id', 'name', 'last_name', 'email', 'mee_password', 'grade'])
+            ->groupBy('school_id');
+
+        $resumenes = [];
+        foreach ($schools as $school) {
+            $alumnos = $this->studentData($school, false, $includeGender, $alumnosPorColegio->get($school->id, collect()));
+            $docentes = $this->teacherData($school, $includeGender, $docentesPorColegio->get($school->id, collect()));
+            $resumenes[$school->id] = $this->armarResumen($alumnos, $docentes);
+        }
+
+        return $resumenes;
+    }
+
+    private function armarResumen(array $alumnos, array $docentes): array
+    {
         return [
             'reviewCount' => $alumnos['reviewCount'],
             'classCount' => $alumnos['classCount'],
@@ -229,12 +262,13 @@ class FormatoEntregaController extends Controller
         ];
     }
 
-    private function studentData(School $school, bool $includeCredentials = true, bool $includeGender = true): array
+    private function studentData(School $school, bool $includeCredentials = true, bool $includeGender = true, ?\Illuminate\Support\Collection $students = null): array
     {
         $columns = ($includeCredentials || !$includeGender)
             ? ['name', 'last_name', 'mee_username', 'mee_password', 'level', 'grade']
             : ['name', 'level', 'grade'];
-        $students = $school->students()
+        // $students precargados (resumen de varios colegios): el orden no afecta los conteos
+        $students ??= $school->students()
             ->orderBy('level')->orderBy('grade')->orderBy('last_name')->orderBy('name')
             ->get($columns);
         $classes = [];
@@ -298,9 +332,9 @@ class FormatoEntregaController extends Controller
         ];
     }
 
-    private function teacherData(School $school, bool $includeGender = true): array
+    private function teacherData(School $school, bool $includeGender = true, ?\Illuminate\Support\Collection $teachers = null): array
     {
-        $teachers = $school->teachers()
+        $teachers ??= $school->teachers()
             ->orderBy('grade')->orderBy('last_name')->orderBy('name')
             ->get(['id', 'name', 'last_name', 'email', 'mee_password', 'grade']);
         $classes = [];

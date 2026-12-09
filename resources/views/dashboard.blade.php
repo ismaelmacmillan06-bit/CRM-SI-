@@ -85,7 +85,7 @@ if (!function_exists('statRow')) {
             <div style="font-family:'Bricolage Grotesque',sans-serif; font-size:34px; font-weight:800;
                         color:var(--text); line-height:1">{{ number_format($totalTickets) }}</div>
             @if($totalTickets > 0)
-            <button onclick="document.getElementById('modal-tickets').style.display='flex';document.body.style.overflow='hidden'"
+            <button onclick="document.getElementById('modal-tickets').style.display='flex';document.body.style.overflow='hidden';cargarDetalleDash('tickets')"
                     title="Ver tickets"
                     style="background:none; border:none; cursor:pointer; padding:4px;
                            color:#f59e0b; opacity:0.55; transition:opacity .15s; line-height:0; border-radius:6px"
@@ -114,7 +114,7 @@ if (!function_exists('statRow')) {
             <div style="font-family:'Bricolage Grotesque',sans-serif; font-size:34px; font-weight:800;
                         color:var(--text); line-height:1">{{ number_format($totalVisitas) }}</div>
             @if($totalVisitas > 0)
-            <button onclick="document.getElementById('modal-visitas').style.display='flex';document.body.style.overflow='hidden'"
+            <button onclick="document.getElementById('modal-visitas').style.display='flex';document.body.style.overflow='hidden';cargarDetalleDash('visitas')"
                     title="Ver colegios"
                     style="background:none; border:none; cursor:pointer; padding:4px;
                            color:#0ea5e9; opacity:0.55; transition:opacity .15s; line-height:0; border-radius:6px"
@@ -585,93 +585,7 @@ if (!function_exists('statRow')) {
                     style="background:none; border:none; font-size:18px; cursor:pointer; color:var(--text-muted); line-height:1; padding:4px 8px">✕</button>
         </div>
         <div style="overflow-y:auto; padding:16px 24px 20px; flex:1">
-            @php
-                $ticketSecciones = [
-                    [
-                        'key'    => 'abiertos',
-                        'titulo' => '🔴 Abiertos',
-                        'color'  => '#dc2626',
-                        'bg'     => '#fee2e2',
-                        'border' => '#fecaca',
-                        'vacio'  => 'Ningún ticket abierto. 🎉',
-                    ],
-                    [
-                        'key'    => 'en_proceso',
-                        'titulo' => '🟡 En proceso',
-                        'color'  => '#b45309',
-                        'bg'     => '#fef3c7',
-                        'border' => '#fde68a',
-                        'vacio'  => 'Ningún ticket en proceso.',
-                    ],
-                    [
-                        'key'    => 'resueltos',
-                        'titulo' => '✅ Resueltos',
-                        'color'  => '#16a34a',
-                        'bg'     => '#dcfce7',
-                        'border' => '#bbf7d0',
-                        'vacio'  => 'Ningún ticket resuelto todavía.',
-                    ],
-                ];
-            @endphp
-
-            @foreach($ticketSecciones as $secIdx => $sec)
-                <div style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.5px;
-                            color:{{ $sec['color'] }}; margin:{{ $secIdx === 0 ? '0' : '18px' }} 0 8px">
-                    {{ $sec['titulo'] }} ({{ $ticketsDetalle[$sec['key']]->count() }})
-                </div>
-                @forelse($ticketsDetalle[$sec['key']] as $ticket)
-                <div class="fila-ticket-dash" data-productos="{{ json_encode($ticket->productos ?? []) }}"
-                     style="display:flex; align-items:center; justify-content:space-between; gap:10px;
-                            padding:9px 0; border-bottom:1px solid var(--border)">
-                    <div style="min-width:0; flex:1">
-                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap">
-                            <span style="font-size:13px; font-weight:600; color:var(--text)">
-                                {{ $ticket->title }}
-                            </span>
-                            @if($ticket->priority === 'high')
-                                <span style="font-size:10.5px; font-weight:600; padding:1px 7px; border-radius:999px; background:#fee2e2; color:#dc2626">🔴 Alta</span>
-                            @elseif($ticket->priority === 'medium')
-                                <span style="font-size:10.5px; font-weight:600; padding:1px 7px; border-radius:999px; background:#fef3c7; color:#b45309">🟡 Media</span>
-                            @else
-                                <span style="font-size:10.5px; font-weight:600; padding:1px 7px; border-radius:999px; background:#f3f4f6; color:#4b5563">🟢 Baja</span>
-                            @endif
-                        </div>
-                        <div style="font-size:11px; color:var(--text-muted); margin-top:2px">
-                            🏫 {{ $ticket->school->name ?? 'Colegio eliminado' }}
-                            · 👤 {{ $ticket->consultant->user->name ?? 'Sin consultor' }}
-                            @if($ticket->created_at)
-                                · 📅 {{ $ticket->created_at->format('d/m/Y') }}
-                            @endif
-                        </div>
-                        @if($ticket->description)
-                        <div style="font-size:11.5px; color:var(--text-muted); margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">
-                            {{ Str::limit($ticket->description, 90) }}
-                        </div>
-                        @endif
-                        @if(!empty($ticket->productos))
-                        <div style="display:flex; gap:4px; flex-wrap:wrap; margin-top:4px">
-                            @foreach($ticket->productos as $producto)
-                                @php [$ico, $color] = \App\Models\Visit::PRODUCTO_ESTILOS[$producto] ?? ['📦', '#64748b']; @endphp
-                                <span style="display:inline-flex; align-items:center; gap:3px; padding:1px 7px; border-radius:999px;
-                                             font-size:10.5px; font-weight:600; white-space:nowrap; color:{{ $color }};
-                                             background:color-mix(in srgb, {{ $color }} 12%, transparent)">{{ $ico }} {{ $producto }}</span>
-                            @endforeach
-                        </div>
-                        @endif
-                    </div>
-                    <a href="{{ route('tickets.show', $ticket->id) }}"
-                       style="flex-shrink:0; padding:6px 14px; background:{{ $sec['bg'] }}; color:{{ $sec['color'] }};
-                              border:1px solid {{ $sec['border'] }}; border-radius:8px; font-size:12px; font-weight:600;
-                              text-decoration:none; transition:all .15s"
-                       onmouseover="this.style.background='{{ $sec['color'] }}';this.style.color='#fff'"
-                       onmouseout="this.style.background='{{ $sec['bg'] }}';this.style.color='{{ $sec['color'] }}'">
-                        Ir →
-                    </a>
-                </div>
-                @empty
-                <div style="font-size:12.5px; color:var(--text-muted); padding:6px 0 14px">{{ $sec['vacio'] }}</div>
-                @endforelse
-            @endforeach
+            <div data-detalle-dash="tickets">@include('partials.dashboard-detalle-cargando')</div>
         </div>
     </div>
 </div>
@@ -713,67 +627,7 @@ if (!function_exists('statRow')) {
                     style="background:none; border:none; font-size:18px; cursor:pointer; color:var(--text-muted); line-height:1; padding:4px 8px">✕</button>
         </div>
         <div style="overflow-y:auto; padding:16px 24px 20px; flex:1">
-            <div style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.5px;
-                        color:#b45309; margin:0 0 8px">⏳ Pendientes ({{ $visitasDetalle['pendientes']->count() }})</div>
-            @forelse($visitasDetalle['pendientes'] as $visita)
-            <div class="fila-sesion-dash" data-productos="{{ json_encode($visita->productos ?? []) }}" style="display:flex; align-items:center; justify-content:space-between; gap:10px;
-                        padding:9px 0; border-bottom:1px solid var(--border)">
-                <div style="min-width:0">
-                    <div style="font-size:13px; font-weight:600; color:var(--text); white-space:nowrap;
-                                overflow:hidden; text-overflow:ellipsis">
-                        {{ $visita->school->name ?? 'Colegio eliminado' }}
-                    </div>
-                    <div style="font-size:11px; color:var(--text-muted); margin-top:2px">
-                        👤 {{ $visita->consultant->user->name ?? 'Sin consultor' }}
-                        @if($visita->scheduled_date)
-                            · 📅 {{ \Carbon\Carbon::parse($visita->scheduled_date)->format('d/m/Y') }}
-                        @endif
-                    </div>
-                    @include('partials.sesion-chips', ['sesion' => $visita])
-                </div>
-                <a href="{{ route('visits.edit', $visita->id) }}"
-                   style="flex-shrink:0; padding:6px 14px; background:#fef3c7; color:#b45309;
-                          border:1px solid #fde68a; border-radius:8px; font-size:12px; font-weight:600;
-                          text-decoration:none; transition:all .15s"
-                   onmouseover="this.style.background='#b45309';this.style.color='#fff'"
-                   onmouseout="this.style.background='#fef3c7';this.style.color='#b45309'">
-                    Ir →
-                </a>
-            </div>
-            @empty
-            <div class="sin-sesiones-dash" style="font-size:12.5px; color:var(--text-muted); padding:6px 0 14px">Ninguna pendiente. 🎉</div>
-            @endforelse
-
-            <div style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.5px;
-                        color:#16a34a; margin:18px 0 8px">✅ Realizadas ({{ $visitasDetalle['realizadas']->count() }})</div>
-            @forelse($visitasDetalle['realizadas'] as $visita)
-            <div class="fila-sesion-dash" data-productos="{{ json_encode($visita->productos ?? []) }}" style="display:flex; align-items:center; justify-content:space-between; gap:10px;
-                        padding:9px 0; border-bottom:1px solid var(--border)">
-                <div style="min-width:0">
-                    <div style="font-size:13px; font-weight:600; color:var(--text); white-space:nowrap;
-                                overflow:hidden; text-overflow:ellipsis">
-                        {{ $visita->school->name ?? 'Colegio eliminado' }}
-                    </div>
-                    <div style="font-size:11px; color:var(--text-muted); margin-top:2px">
-                        👤 {{ $visita->consultant->user->name ?? 'Sin consultor' }}
-                        @if($visita->visit_date)
-                            · 📅 {{ \Carbon\Carbon::parse($visita->visit_date)->format('d/m/Y') }}
-                        @endif
-                    </div>
-                    @include('partials.sesion-chips', ['sesion' => $visita])
-                </div>
-                <a href="{{ route('visits.edit', $visita->id) }}"
-                   style="flex-shrink:0; padding:6px 14px; background:#dcfce7; color:#16a34a;
-                          border:1px solid #bbf7d0; border-radius:8px; font-size:12px; font-weight:600;
-                          text-decoration:none; transition:all .15s"
-                   onmouseover="this.style.background='#16a34a';this.style.color='#fff'"
-                   onmouseout="this.style.background='#dcfce7';this.style.color='#16a34a'">
-                    Ir →
-                </a>
-            </div>
-            @empty
-            <div style="font-size:12.5px; color:var(--text-muted); padding:6px 0">Ninguna todavía.</div>
-            @endforelse
+            <div data-detalle-dash="visitas">@include('partials.dashboard-detalle-cargando')</div>
         </div>
     </div>
 </div>
@@ -858,49 +712,7 @@ if (!function_exists('statRow')) {
                            color:var(--text-muted); line-height:1; padding:4px">×</button>
         </div>
         <div style="overflow-y:auto; padding:16px 24px 20px; flex:1">
-            @php $detalle = $accionesDetalle[$accion['id']] ?? ['done' => collect(), 'pending' => collect()]; @endphp
-
-            <div style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.5px;
-                        color:#16a34a; margin:0 0 8px">✅ Completado ({{ $detalle['done']->count() }})</div>
-            @forelse($detalle['done'] as $row)
-            <a href="{{ route('schools.show', $row->school_id) }}"
-               style="display:flex; flex-direction:column; gap:2px; padding:8px 10px;
-                      border-radius:8px; text-decoration:none; border-bottom:1px solid var(--border)"
-               onmouseover="this.style.background='#16a34a18'" onmouseout="this.style.background='transparent'">
-                <div style="display:flex; align-items:center; gap:10px">
-                    <span style="width:8px; height:8px; border-radius:50%; background:#16a34a; flex-shrink:0"></span>
-                    <span style="font-size:13px; font-weight:600; color:var(--text); flex:1">{{ $row->school_name }}</span>
-                    <span style="font-size:11px; font-weight:600; padding:2px 8px; border-radius:20px;
-                                 background:#dcfce7; color:#16a34a">{{ $row->level_name }}</span>
-                </div>
-                <div style="font-size:11px; color:var(--text-muted); padding-left:18px">
-                    👤 {{ $row->consultor_digital ?? 'Sin consultor asignado' }}
-                </div>
-            </a>
-            @empty
-            <div style="font-size:12.5px; color:var(--text-muted); padding:6px 0 14px">Ninguno todavía.</div>
-            @endforelse
-
-            <div style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.5px;
-                        color:#dc2626; margin:18px 0 8px">⏳ Pendiente ({{ $detalle['pending']->count() }})</div>
-            @forelse($detalle['pending'] as $row)
-            <a href="{{ route('schools.show', $row->school_id) }}"
-               style="display:flex; flex-direction:column; gap:2px; padding:8px 10px;
-                      border-radius:8px; text-decoration:none; border-bottom:1px solid var(--border)"
-               onmouseover="this.style.background='#dc262618'" onmouseout="this.style.background='transparent'">
-                <div style="display:flex; align-items:center; gap:10px">
-                    <span style="width:8px; height:8px; border-radius:50%; background:#dc2626; flex-shrink:0"></span>
-                    <span style="font-size:13px; font-weight:600; color:var(--text); flex:1">{{ $row->school_name }}</span>
-                    <span style="font-size:11px; font-weight:600; padding:2px 8px; border-radius:20px;
-                                 background:#fee2e2; color:#dc2626">{{ $row->level_name }}</span>
-                </div>
-                <div style="font-size:11px; color:var(--text-muted); padding-left:18px">
-                    👤 {{ $row->consultor_digital ?? 'Sin consultor asignado' }}
-                </div>
-            </a>
-            @empty
-            <div style="font-size:12.5px; color:var(--text-muted); padding:6px 0">¡Todos completos! 🎉</div>
-            @endforelse
+            <div data-detalle-dash="accion" data-detalle-id="{{ $accion['id'] }}">@include('partials.dashboard-detalle-cargando')</div>
         </div>
     </div>
 </div>
@@ -924,6 +736,7 @@ function abrirModalAccion(id) {
     if (!m) return;
     m.style.display = 'flex';
     document.body.style.overflow = 'hidden';
+    cargarDetalleDash('accion', id);
 }
 function cerrarModalAccion(id) {
     var m = document.getElementById('modal-accion-' + id);
@@ -944,6 +757,34 @@ document.addEventListener('click', function(e) {
 });
 </script>
 @endif
+
+<style>@keyframes dashGiro { to { transform: rotate(360deg); } }</style>
+<script>
+// El contenido de los modales (Tickets, Sesiones, Acciones) se pide solo al abrirlos:
+// así el Dashboard no descarga miles de filas que casi nunca se ven.
+function cargarDetalleDash(tipo, id) {
+    var sel = '[data-detalle-dash="' + tipo + '"]' + (id ? '[data-detalle-id="' + id + '"]' : '');
+    var caja = document.querySelector(sel);
+    if (!caja || caja.dataset.estado === 'cargando' || caja.dataset.estado === 'listo') return;
+    caja.dataset.estado = 'cargando';
+    var url = new URL(@json(route('dashboard')));
+    url.searchParams.set('detalle', tipo);
+    if (id) url.searchParams.set('id', id);
+    fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' })
+        .then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); })
+        .then(function (html) {
+            caja.innerHTML = html;
+            caja.dataset.estado = 'listo';
+            // Respeta el filtro de producto que ya estuviera elegido
+            if (tipo === 'tickets') filtrarTicketsDash(document.getElementById('filtro-producto-tickets-dash').value);
+            if (tipo === 'visitas') filtrarSesionesDash(document.getElementById('filtro-producto-dash').value);
+        })
+        .catch(function () {
+            caja.dataset.estado = '';
+            caja.innerHTML = '<div style="padding:20px 0; text-align:center; color:#dc2626; font-size:13px">No se pudo cargar. Cierra y vuelve a abrir para reintentar.</div>';
+        });
+}
+</script>
 
 {{-- Mapa + Panel derecho --}}
 <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:16px; margin-bottom:24px">

@@ -43,10 +43,15 @@ class DashboardTicketsModalTest extends TestCase
             'priority'      => 'low',
         ]);
 
-        $response = $this->actingAs($admin)->get(route('dashboard'));
+        // El Dashboard trae el modal vacío (sin las filas) y su contenido se pide al abrirlo
+        $this->actingAs($admin)->get(route('dashboard'))->assertOk()
+            ->assertSee('modal-tickets', false)
+            ->assertSee('data-detalle-dash="tickets"', false)
+            ->assertDontSee('Error acceso MEE');
+
+        $response = $this->actingAs($admin)->get(route('dashboard', ['detalle' => 'tickets']));
 
         $response->assertOk();
-        $response->assertSee('modal-tickets', false);
         $response->assertSee('Error acceso MEE');
         $response->assertSee('Cambio de contraseña');
         $response->assertSee(route('tickets.show', $ticketA->id), false);
@@ -96,7 +101,7 @@ class DashboardTicketsModalTest extends TestCase
             'priority'      => 'medium',
         ]);
 
-        $response = $this->actingAs($user1)->get(route('dashboard'));
+        $response = $this->actingAs($user1)->get(route('dashboard', ['detalle' => 'tickets']));
 
         $response->assertOk();
         $response->assertSee('Ticket de mi colegio');
@@ -186,5 +191,39 @@ class DashboardTicketsModalTest extends TestCase
         $pdfRango->assertOk();
         $pdfRango->assertSee('Soporte proyector');
         $pdfRango->assertDontSee('Ticket del mes pasado');
+    }
+
+    public function test_arranque_action_detail_loads_on_demand_and_respects_digital_scope(): void
+    {
+        $role = Role::firstOrCreate(['name' => 'consultor_digital']);
+        $user = User::factory()->create();
+        $user->assignRole($role);
+        $consultor = Consultant::create(['user_id' => $user->id]);
+
+        $propio = School::create(['name' => 'Colegio Arranque Propio', 'status' => 'activo']);
+        $ajeno = School::create(['name' => 'Colegio Arranque Ajeno', 'status' => 'activo']);
+        SchoolConsultant::create(['school_id' => $propio->id, 'consultant_id' => $consultor->id, 'role' => 'digital']);
+
+        $nivel = \App\Models\Level::create(['name' => 'Primaria']);
+        $proceso = \App\Models\Process::create(['name' => 'Alta de alumnos', 'slug' => 'alta_alumnos', 'order' => 1]);
+        foreach ([[$propio, 'done'], [$ajeno, 'pending']] as [$colegio, $estatus]) {
+            $sl = \App\Models\SchoolLevel::create(['school_id' => $colegio->id, 'level_id' => $nivel->id]);
+            \Illuminate\Support\Facades\DB::table('school_level_process')->insert([
+                'school_level_id' => $sl->id, 'process_id' => $proceso->id, 'status' => $estatus,
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+
+        // El Dashboard ya no trae los colegios del modal...
+        $this->actingAs($user)->get(route('dashboard'))->assertOk()
+            ->assertSee('data-detalle-dash="accion"', false)
+            ->assertDontSee('✅ Completado (');
+
+        // ...se piden al abrirlo, solo con los colegios del consultor
+        $this->actingAs($user)->get(route('dashboard', ['detalle' => 'accion', 'id' => $proceso->id]))->assertOk()
+            ->assertSee('Colegio Arranque Propio')
+            ->assertDontSee('Colegio Arranque Ajeno');
+
+        $this->actingAs($user)->get(route('dashboard', ['detalle' => 'otro']))->assertNotFound();
     }
 }

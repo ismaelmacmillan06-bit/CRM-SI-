@@ -13,7 +13,7 @@ class BitacoraController extends Controller
     public function index(Request $request)
     {
         $user  = auth()->user();
-        $query = ActivityLog::with(['user', 'school'])->orderByDesc('created_at');
+        $query = ActivityLog::with(['user.roles', 'school'])->orderByDesc('created_at');
 
         // Consultor digital solo ve sus colegios
         if ($user->hasRole('consultor_digital')) {

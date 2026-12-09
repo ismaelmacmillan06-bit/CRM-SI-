@@ -141,11 +141,8 @@ class SeguimientoController extends Controller
 
         $resumenFormato = [];
         if (in_array($plataforma, ['global-educa', 'frances'], true)) {
-            $formatoController = app(FormatoEntregaController::class);
-            foreach ($filas as $fila) {
-                $colegio = $fila['colegio'];
-                $resumenFormato[$colegio->id] = $formatoController->summaryForSchool($colegio, $plataforma);
-            }
+            $resumenFormato = app(FormatoEntregaController::class)
+                ->summariesForSchools($filas->pluck('colegio'), $plataforma);
         }
 
         $categoriasRecursos = SeguimientoRecursoController::CATEGORIAS_POR_PLATAFORMA[$plataforma] ?? [];

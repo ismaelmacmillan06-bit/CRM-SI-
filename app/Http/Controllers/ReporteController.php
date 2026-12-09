@@ -34,6 +34,7 @@ class ReporteController extends Controller
         $query = School::noInactivos()->with([
             'schoolConsultants.consultant.user',
             'schoolLevels.processes',
+            'schoolLevels.level',   // sin esto pedía el nivel uno por uno (cientos de consultas)
         ])->withCount('students');
 
         if ($schoolIds) {

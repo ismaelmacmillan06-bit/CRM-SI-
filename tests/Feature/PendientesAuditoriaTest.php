@@ -14,7 +14,6 @@ use App\Models\Student;
 use App\Models\TareaSI;
 use App\Models\Teacher;
 use App\Models\User;
-use App\Models\UserNotification;
 use App\Models\Visit;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\Role;
@@ -126,29 +125,20 @@ class PendientesAuditoriaTest extends TestCase
         $this->assertModelMissing($otro);
     }
 
-    public function test_academic_task_notifies_only_eca_with_schools_in_the_task(): void
+    public function test_academic_task_is_published_without_notifications(): void
     {
+        // El centro de notificaciones se retiró (2026-12-11): publicar una tarea ya no genera avisos
         $admin = $this->usuario('admin');
-        $ecaConColegio = $this->usuario('consultor_eca');
-        $ecaSinColegio = $this->usuario('consultor_eca');
-        $elt = $this->usuario('consultor_elt');
-        $coord = $this->usuario('coordinador');
+        $eca = $this->usuario('consultor_eca');
         $school = School::create(['name' => 'Con ECA', 'status' => 'activo']);
-        $this->asignar($ecaConColegio, $school, 'eca');
-        Consultant::create(['user_id' => $ecaSinColegio->id]);
-        $this->asignar($elt, $school, 'elt');
+        $this->asignar($eca, $school, 'eca');
 
         $this->actingAs($admin)->post(route('tareas.store'), [
             'titulo' => 'Revisar planeaciones', 'descripcion' => 'x', 'audiencia' => 'eca',
         ])->assertRedirect();
 
-        $notificados = UserNotification::pluck('user_id')->map(fn ($id) => (int) $id)->all();
-        $this->assertContains($ecaConColegio->id, $notificados);
-        $this->assertContains($coord->id, $notificados);
-        $this->assertNotContains($ecaSinColegio->id, $notificados);
-        $this->assertNotContains($elt->id, $notificados);
-        $this->assertNotContains($admin->id, $notificados); // quien publica no se notifica
         $this->assertSame(1, TareaSI::count());
+        $this->assertSame(0, \Illuminate\Support\Facades\DB::table('user_notifications')->count());
     }
 
     public function test_bundle_edit_button_escapes_text(): void

@@ -8,9 +8,7 @@ use App\Models\Comunicado;
 use App\Models\SeguimientoRecurso;
 use App\Models\TareaSI;
 use App\Models\User;
-use App\Models\UserNotification;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Str;
 
 class SectionNovedadesService
 {
@@ -43,12 +41,6 @@ class SectionNovedadesService
         }
         if ($req->routeIs('herramientas.index')) {
             return $this->consumeHerramientas($user);
-        }
-        if ($req->routeIs('ssa.index')) {
-            return $this->consumeSsa($user);
-        }
-        if ($req->routeIs('reporte-semanal.index')) {
-            return $this->consumeReporteSemanal($user);
         }
 
         return $this->memoize('none', null);
@@ -140,9 +132,7 @@ class SectionNovedadesService
         }
 
         $recKey = "sic_seen_seg_rec_{$plataforma}_{$user->id}";
-        $notifKey = "sic_seen_seg_notif_{$plataforma}_{$user->id}";
         $prevRecId = (int) Cache::get($recKey, 0);
-        $prevNotifId = (int) Cache::get($notifKey, 0);
         $desde = now()->subDays(self::LOOKBACK_DAYS);
 
         $nuevosRecursos = SeguimientoRecurso::visiblePara($user)
@@ -152,52 +142,19 @@ class SectionNovedadesService
             ->latest('id')
             ->get(['id', 'titulo', 'categoria']);
 
-        $allRecentUnread = UserNotification::forUser($user->id)
-            ->unread()
-            ->where('created_at', '>=', $desde)
-            ->latest('id')
-            ->get(['id', 'title', 'school_id', 'action_url']);
-
-        $pattern = '#/seguimiento/' . preg_quote($plataforma, '#') . '(?:$|[/?\#])#';
-        $matchingNotifs = $allRecentUnread->filter(fn (UserNotification $n) => preg_match($pattern, (string) $n->action_url) === 1);
-        $nuevasNotifs = $matchingNotifs->filter(fn (UserNotification $n) => (int) $n->id > $prevNotifId)->values();
-
         $maxRecId = (int) (SeguimientoRecurso::visiblePara($user)
             ->where('plataforma', $plataforma)
             ->where('created_at', '>=', $desde)
             ->max('id') ?? 0);
-        $maxNotifId = (int) ($matchingNotifs->max('id') ?? 0);
-
         Cache::forever($recKey, max($prevRecId, $maxRecId));
-        Cache::forever($notifKey, max($prevNotifId, $maxNotifId));
 
-        $resourceTitles = $nuevosRecursos
-            ->map(fn ($r) => mb_strtolower((string) $r->titulo))
-            ->filter()
-            ->values();
-
-        $schoolIds = [];
-        $notifsExtra = 0;
-        foreach ($nuevasNotifs as $n) {
-            $notifTitleLower = mb_strtolower((string) $n->title);
-            $matchesResource = $resourceTitles->contains(fn ($rt) => str_contains($notifTitleLower, $rt));
-            if ($matchesResource) {
-                continue;
-            }
-            $notifsExtra++;
-            if ($n->school_id) {
-                $schoolIds[] = (int) $n->school_id;
-            }
-        }
-
-        $totalCount = $nuevosRecursos->count() + $notifsExtra;
-        if ($totalCount === 0) {
+        if ($nuevosRecursos->isEmpty()) {
             return $this->memoize($memoKey, null);
         }
 
         return $this->memoize($memoKey, [
             'section_key'    => "seguimiento.{$plataforma}",
-            'count'          => $totalCount,
+            'count'          => $nuevosRecursos->count(),
             'summary'        => null,
             'highlight_tabs' => [
                 'formatos' => $nuevosRecursos->contains('categoria', 'formatos'),
@@ -205,7 +162,7 @@ class SectionNovedadesService
             ],
             'highlight_ids' => [
                 'recursos' => $nuevosRecursos->pluck('id')->map(fn ($id) => (int) $id)->all(),
-                'schools'  => array_values(array_unique($schoolIds)),
+                'schools'  => [],
             ],
         ]);
     }
@@ -223,9 +180,7 @@ class SectionNovedadesService
         }
 
         $recKey = "sic_seen_herramientas_id_{$user->id}";
-        $notifKey = "sic_seen_herr_notif_id_{$user->id}";
         $prevRecId = (int) Cache::get($recKey, 0);
-        $prevNotifId = (int) Cache::get($notifKey, 0);
         $desde = now()->subDays(self::LOOKBACK_DAYS);
 
         $nuevosArchivos = ArchivoSI::where('created_at', '>=', $desde)
@@ -233,116 +188,21 @@ class SectionNovedadesService
             ->latest('id')
             ->get(['id', 'titulo']);
 
-        $allHerrNotifs = UserNotification::forUser($user->id)
-            ->unread()
-            ->where('category', 'herramientas')
-            ->where('created_at', '>=', $desde)
-            ->latest('id')
-            ->get(['id', 'title']);
-
-        $nuevasNotifs = $allHerrNotifs->filter(fn (UserNotification $n) => (int) $n->id > $prevNotifId)->values();
-
         $maxRecId = (int) (ArchivoSI::where('created_at', '>=', $desde)->max('id') ?? 0);
-        $maxNotifId = (int) ($allHerrNotifs->max('id') ?? 0);
-
         Cache::forever($recKey, max($prevRecId, $maxRecId));
-        Cache::forever($notifKey, max($prevNotifId, $maxNotifId));
 
-        $fileTitles = $nuevosArchivos
-            ->map(fn ($a) => mb_strtolower((string) $a->titulo))
-            ->filter()
-            ->values();
-
-        $notifsExtra = $nuevasNotifs->reject(function (UserNotification $n) use ($fileTitles) {
-            $t = mb_strtolower((string) $n->title);
-            return $fileTitles->contains(fn ($ft) => str_contains($t, $ft));
-        })->count();
-
-        $totalCount = $nuevosArchivos->count() + $notifsExtra;
-        if ($totalCount === 0) {
+        if ($nuevosArchivos->isEmpty()) {
             return $this->memoize($memoKey, null);
         }
 
         return $this->memoize($memoKey, [
             'section_key'    => 'herramientas',
-            'count'          => $totalCount,
+            'count'          => $nuevosArchivos->count(),
             'summary'        => null,
             'highlight_tabs' => [],
             'highlight_ids'  => [
                 'archivos' => $nuevosArchivos->pluck('id')->map(fn ($id) => (int) $id)->all(),
             ],
-        ]);
-    }
-
-    public function consumeSsa(User $user): ?array
-    {
-        $memoKey = 'ssa';
-        [$hit, $cached] = $this->getMemoized($memoKey);
-        if ($hit) {
-            return $cached;
-        }
-
-        $ssaKey = "sic_seen_ssa_notif_id_{$user->id}";
-        $prevNotifId = (int) Cache::get($ssaKey, 0);
-        $desde = now()->subDays(self::LOOKBACK_DAYS);
-
-        $matching = UserNotification::forUser($user->id)
-            ->unread()
-            ->where('created_at', '>=', $desde)
-            ->latest('id')
-            ->get(['id', 'school_id', 'action_url'])
-            ->filter(fn (UserNotification $n) => preg_match('#/ssa(?:$|[/?\#])#', (string) $n->action_url) === 1);
-
-        $nuevas = $matching->filter(fn (UserNotification $n) => (int) $n->id > $prevNotifId)->values();
-        Cache::forever($ssaKey, max($prevNotifId, (int) ($matching->max('id') ?? 0)));
-
-        if ($nuevas->isEmpty()) {
-            return $this->memoize($memoKey, null);
-        }
-
-        return $this->memoize($memoKey, [
-            'section_key'    => 'ssa',
-            'count'          => $nuevas->count(),
-            'summary'        => null,
-            'highlight_tabs' => [],
-            'highlight_ids'  => [
-                'schools' => $nuevas->pluck('school_id')->filter()->map(fn ($id) => (int) $id)->unique()->values()->all(),
-            ],
-        ]);
-    }
-
-    public function consumeReporteSemanal(User $user): ?array
-    {
-        $memoKey = 'reporte-semanal';
-        [$hit, $cached] = $this->getMemoized($memoKey);
-        if ($hit) {
-            return $cached;
-        }
-
-        $repKey = "sic_seen_repsem_notif_id_{$user->id}";
-        $prevNotifId = (int) Cache::get($repKey, 0);
-        $desde = now()->subDays(self::LOOKBACK_DAYS);
-
-        $allRepNotifs = UserNotification::forUser($user->id)
-            ->unread()
-            ->where('category', 'reporte_semanal')
-            ->where('created_at', '>=', $desde)
-            ->latest('id')
-            ->get(['id', 'title']);
-
-        $nuevas = $allRepNotifs->filter(fn (UserNotification $n) => (int) $n->id > $prevNotifId)->values();
-        Cache::forever($repKey, max($prevNotifId, (int) ($allRepNotifs->max('id') ?? 0)));
-
-        if ($nuevas->isEmpty()) {
-            return $this->memoize($memoKey, null);
-        }
-
-        return $this->memoize($memoKey, [
-            'section_key'    => 'reporte-semanal',
-            'count'          => $nuevas->count(),
-            'summary'        => Str::limit((string) $nuevas->first()->title, 72),
-            'highlight_tabs' => [],
-            'highlight_ids'  => [],
         ]);
     }
 

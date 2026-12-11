@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Models\ActivityLog;
 use App\Models\ArchivoSI;
-use App\Services\NotificationService;
 use App\Services\ScriptReporteAccesos;
 use App\Services\SectionNovedadesService;
 use Illuminate\Http\Request;
@@ -208,8 +207,6 @@ class HerramientasController extends Controller
         $registro->user_id = auth()->id();
         $registro->save();
 
-        app(NotificationService::class)->notifyArchivoSiUploaded($registro, false);
-
         return redirect()->route('herramientas.index')
             ->with('success', 'Archivo publicado correctamente.');
     }
@@ -252,8 +249,6 @@ class HerramientasController extends Controller
         }
 
         $archivoSI->update($updates);
-
-        app(NotificationService::class)->notifyArchivoSiUploaded($archivoSI, true);
 
         return redirect()->route('herramientas.index')
             ->with('success', 'Archivo actualizado correctamente.');

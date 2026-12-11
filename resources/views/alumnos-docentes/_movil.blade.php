@@ -36,10 +36,6 @@
         .ad-subir { position:fixed; right:14px; bottom:calc(16px + env(safe-area-inset-bottom)); z-index:90; align-items:center; gap:8px; height:46px; padding:0 18px; border:0; border-radius:999px; background:var(--accent); color:#fff; font:600 13.5px 'Inter',sans-serif; box-shadow:0 8px 22px rgba(24,19,17,.28); cursor:pointer; }
         .ad-subir.visible { display:inline-flex; }
 
-        /* La campana flotante no debe tapar la búsqueda ni los resultados */
-        body:has(#input-usuario:focus) .sic-bell-btn.is-floating,
-        body:has(.ru-overlay.abierto) .sic-bell-btn.is-floating { display:none !important; }
-
         /* ── Alumnos por nivel: una tarjeta por colegio ── */
         .ad-colegios { margin-bottom:64px; }
         .ad-colegios .card-header { align-items:stretch; flex-direction:column; }

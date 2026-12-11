@@ -29,7 +29,6 @@ use App\Http\Controllers\ProduccionController;
 use App\Http\Controllers\SeguimientoController;
 use App\Http\Controllers\SeguimientoRecursoController;
 use App\Http\Controllers\NoteController;
-use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\ReporteSemanalController;
 
 
@@ -295,15 +294,6 @@ Route::middleware(['auth', 'verificar.acceso'])->group(function () {
      Route::post('mis-notas',             [NoteController::class, 'store'])  ->name('notes.store');
      Route::put('mis-notas/{note}',       [NoteController::class, 'update']) ->name('notes.update');
      Route::delete('mis-notas/{note}',    [NoteController::class, 'destroy'])->name('notes.destroy');
-
-     // Centro de Notificaciones (todos los roles autenticados)
-     Route::get('notificaciones',                          [NotificationController::class, 'index'])         ->name('notifications.index');
-     Route::get('notificaciones/poll',                     [NotificationController::class, 'poll'])          ->name('notifications.poll');
-     Route::post('notificaciones/leer-todas',              [NotificationController::class, 'markAllRead'])   ->name('notifications.read-all');
-     Route::post('notificaciones/configuracion',           [NotificationController::class, 'updateSettings'])->name('notifications.settings');
-     Route::patch('notificaciones/{notification}/leer',    [NotificationController::class, 'markRead'])   ->name('notifications.read');
-     Route::delete('notificaciones/{notification}',        [NotificationController::class, 'destroy'])    ->name('notifications.destroy');
-     Route::delete('notificaciones',                       [NotificationController::class, 'clear'])      ->name('notifications.clear');
 
      // Calendario SSA
      Route::get('ssa',                           [SsaController::class, 'index'])  ->name('ssa.index');

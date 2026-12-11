@@ -34,11 +34,6 @@ class VerificarAccesoRol
             return $next($request);
         }
 
-        // Centro de notificaciones: todos los roles pueden consultar, leer y descartar sus notificaciones
-        if ($request->routeIs('notifications.*')) {
-            return $next($request);
-        }
-
         // Tablero SI: todos ven lo que va dirigido a su rol; quién publica o edita
         // se decide en ComunicadoController (Comunicado::puedePublicar)
         if ($request->routeIs('tablero.*')) {

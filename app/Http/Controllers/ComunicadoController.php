@@ -5,7 +5,6 @@ namespace App\Http\Controllers;
 use App\Models\ActivityLog;
 use App\Models\Comunicado;
 use App\Models\ComunicadoAudiencia;
-use App\Services\NotificationService;
 use App\Services\SectionNovedadesService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -72,9 +71,6 @@ class ComunicadoController extends Controller
         });
 
         ActivityLog::log('comunicado', "Comunicado \"{$request->titulo}\" publicado", null, '📢');
-        if ($comunicado) {
-            app(NotificationService::class)->notifyComunicadoPublished($comunicado, $request->audiencia, false);
-        }
 
         return redirect()->route('tablero.index')->with('success', 'Comunicado publicado correctamente.');
     }
@@ -94,7 +90,6 @@ class ComunicadoController extends Controller
         $this->guardarAudiencia($comunicado, $request->audiencia);
 
         ActivityLog::log('comunicado', "Audiencia del comunicado \"{$comunicado->titulo}\" actualizada", null, '👥');
-        app(NotificationService::class)->notifyComunicadoPublished($comunicado, $request->audiencia, true);
 
         return redirect()->route('tablero.index')->with('success', 'Audiencia actualizada correctamente.');
     }

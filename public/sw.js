@@ -1,4 +1,4 @@
-const CACHE = 'macmillansi-v4';
+const CACHE = 'macmillansi-v5';
 
 // Cache static assets only (CSS, JS, fonts, images)
 const STATIC_REGEX = /\.(css|js|woff2?|ttf|otf|png|jpg|jpeg|svg|ico|webp)(\?.*)?$/;
@@ -27,27 +27,5 @@ self.addEventListener('fetch', e => {
                 return response;
             })
             .catch(() => caches.match(e.request))
-    );
-});
-
-self.addEventListener('notificationclick', event => {
-    event.notification.close();
-    const targetUrl = (event.notification.data && event.notification.data.url) || self.registration.scope;
-
-    event.waitUntil(
-        clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clientList => {
-            for (const client of clientList) {
-                if (client.url.startsWith(self.location.origin) && 'focus' in client) {
-                    client.focus();
-                    if (targetUrl) {
-                        client.navigate(targetUrl).catch(() => {});
-                    }
-                    return;
-                }
-            }
-            if (clients.openWindow) {
-                return clients.openWindow(targetUrl);
-            }
-        })
     );
 });

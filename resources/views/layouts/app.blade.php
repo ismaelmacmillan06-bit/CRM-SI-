@@ -530,6 +530,9 @@
             .table th { font-size: 10px; padding: 10px 10px; }
             .table td { font-size: 13px; padding: 10px 10px; }
         }
+        @media (max-width: 560px) {
+            .sic-topbar-date { display: none; }
+        }
 
         /* ─ MÓVIL PEQUEÑO ─ */
         @media (max-width: 480px) {
@@ -631,7 +634,7 @@
         <details class="nav-section" data-menu="principal" open>
             <summary class="nav-label nav-section-toggle">
                 Principal
-                @if(($hayTareaNueva ?? false) || ($hayComunicadoNuevo ?? false) || ($hayReporteSemanalNuevo ?? false))<span class="nav-dot nav-section-dot" title="Hay algo nuevo"></span>@endif
+                @if(($hayTareaNueva ?? false) || ($hayComunicadoNuevo ?? false))<span class="nav-dot nav-section-dot" title="Hay algo nuevo"></span>@endif
                 <span class="nav-group-arrow">▾</span>
             </summary>
             <div class="nav-group-items">
@@ -659,7 +662,6 @@
         @hasanyrole('admin|consultor_digital|coordinador|consul_ged')
         <a href="{{ route('reporte-semanal.index') }}" class="nav-item {{ request()->routeIs('reporte-semanal.*') ? 'active' : '' }}">
             <span class="nav-icon">🗓️</span> Reporte Semanal
-            @if($hayReporteSemanalNuevo ?? false)<span class="nav-dot" title="Novedad en Reporte Semanal"></span>@endif
         </a>
         @endhasanyrole
             </div>
@@ -694,7 +696,7 @@
         <details class="nav-section" data-menu="gestion" open>
             <summary class="nav-label nav-section-toggle">
                 Gestión
-                @if(($haySsaNuevo ?? false) || ($hayHerramientaNueva ?? false))<span class="nav-dot nav-section-dot" title="Hay novedades en Gestión"></span>@endif
+                @if($hayHerramientaNueva ?? false)<span class="nav-dot nav-section-dot" title="Hay novedades en Gestión"></span>@endif
                 <span class="nav-group-arrow">▾</span>
             </summary>
             <div class="nav-group-items">
@@ -709,7 +711,6 @@
         @hasanyrole('admin|consultor_digital|consultor_eca|consultor_elt|representante_ventas|coordinador')
         <a href="{{ route('ssa.index') }}" class="nav-item {{ request()->routeIs('ssa.*') ? 'active' : '' }}">
             <span class="nav-icon">📅</span> Calendario SSA
-            @if($haySsaNuevo ?? false)<span class="nav-dot" title="Novedad en Calendario SSA"></span>@endif
         </a>
         @endhasanyrole
         @unlessrole('consultor_eca|consultor_elt')
@@ -795,21 +796,7 @@
             </button>
             <div class="page-title">@yield('title', 'Dashboard')</div>
         </div>
-        <div class="sic-topbar-right">
-            <div class="sic-bell-slot" id="sic-bell-slot">
-                <button type="button" id="sic-notif-bell-btn"
-                        class="sic-bell-btn {{ ($notifUnreadCount ?? 0) > 0 ? 'has-unread' : '' }}"
-                        onclick="SicNotif.openModal()"
-                        title="Abrir notificaciones">
-                    <span class="sic-bell-icon">🔔</span>
-                    <span class="sic-bell-text">Notificaciones</span>
-                    <span class="sic-bell-badge {{ ($notifUnreadCount ?? 0) === 0 ? 'is-zero' : '' }}" id="sic-notif-bell-badge">
-                        {{ ($notifUnreadCount ?? 0) > 99 ? '99+' : ($notifUnreadCount ?? 0) }}
-                    </span>
-                </button>
-            </div>
-            <div class="sic-topbar-date" style="font-size:13px; color: var(--text-muted);">{{ now()->format('d M Y') }}</div>
-        </div>
+        <div class="sic-topbar-date" style="font-size:13px; color: var(--text-muted);">{{ now()->format('d M Y') }}</div>
     </div>
     <div class="content">
         @if(session('success'))
@@ -1051,8 +1038,6 @@ document.addEventListener('keydown', function(e) {
 @hasrole('admin')
     @include('partials.arranque-config-hub')
 @endhasrole
-
-@include('partials.notifications-center')
 
 </body>
 </html>

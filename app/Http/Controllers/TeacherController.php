@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Helpers\ImportacionesTemporales;
 use App\Helpers\AccesoColegios;
 use App\Helpers\Clases;
 use App\Models\ActivityLog;
@@ -228,6 +229,7 @@ class TeacherController extends Controller
                 ->with('error', 'No encontré docentes en la hoja «Docentes» del archivo. ' . implode(' ', $leido['errores']));
         }
 
+        ImportacionesTemporales::limpiarVencidas();
         $token = (string) Str::uuid();
         Storage::disk('local')->put(
             "importaciones/docentes-{$token}.json",
@@ -258,6 +260,7 @@ class TeacherController extends Controller
             'modo'  => 'required|in:solo_nuevos,agregar,reemplazar',
         ]);
 
+        ImportacionesTemporales::limpiarVencidas();
         $disco = Storage::disk('local');
         $ruta = "importaciones/docentes-{$request->token}.json";
 

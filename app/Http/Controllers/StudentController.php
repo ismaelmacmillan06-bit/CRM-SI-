@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Helpers\ImportacionesTemporales;
 use App\Helpers\Clases;
 use App\Helpers\Niveles;
 use App\Models\ActivityLog;
@@ -379,6 +380,7 @@ private function extractStudentsFromPdf(string $text): array
             return back()->with('error', $this->mensajeNivelesFaltantes($faltantes));
         }
 
+        ImportacionesTemporales::limpiarVencidas();
         $token = (string) Str::uuid();
         Storage::disk('local')->put(
             "importaciones/{$token}.json",
@@ -404,6 +406,7 @@ private function extractStudentsFromPdf(string $text): array
             'modo'  => 'required|in:solo_nuevos,nuevos_y_actualizar',
         ]);
 
+        ImportacionesTemporales::limpiarVencidas();
         $disk = Storage::disk('local');
         $ruta = "importaciones/{$request->token}.json";
 

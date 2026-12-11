@@ -126,6 +126,31 @@ class DocentesClasesTest extends TestCase
         $this->assertContains('3°A', $quimica['etiquetas']);
     }
 
+    public function test_las_vistas_previas_sin_confirmar_se_borran_pasado_un_dia(): void
+    {
+        $disco = \Illuminate\Support\Facades\Storage::fake('local');
+        $vieja = 'importaciones/docentes-11111111-1111-4111-8111-111111111111.json';
+        $reciente = 'importaciones/22222222-2222-4222-8222-222222222222.json';
+        $disco->put($vieja, json_encode(['school_id' => $this->school->id, 'docentes' => []]));
+        $disco->put($reciente, '{}');
+        touch($disco->path($vieja), time() - 2 * 86400);
+
+        // Confirmar una vista previa de hace dos días ya no aplica nada
+        $this->post(route('schools.teachers.import-confirm', $this->school), [
+            'token' => '11111111-1111-4111-8111-111111111111', 'modo' => 'solo_nuevos',
+        ])->assertRedirect(route('schools.teachers.index', $this->school))->assertSessionHas('error');
+        $disco->assertMissing($vieja);
+        $disco->assertExists($reciente);
+
+        // Una carga nueva también limpia lo vencido y deja su propia vista previa
+        touch($disco->path($reciente), time() - 2 * 86400);
+        $vista = $this->post(route('schools.teachers.import', $this->school), [
+            'archivo' => new UploadedFile($this->plantillaLlena($this->renglonesDeEjemplo()), 'docentes.xlsx', null, null, true),
+        ])->assertOk();
+        $disco->assertMissing($reciente);
+        $disco->assertExists('importaciones/docentes-' . $vista->viewData('token') . '.json');
+    }
+
     public function test_los_renglones_juntan_grados_con_los_mismos_grupos_y_conservan_cada_clase(): void
     {
         $clases = [

@@ -616,6 +616,21 @@
         tr.sic-novedad-row td:first-child {
             box-shadow: inset 4px 0 0 var(--accent);
         }
+        /* Selector de país SIC 3.0 (solo admin; COL y TRAD aún en construcción) */
+        .pais-switch {
+            display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+            margin-top: 12px; padding: 4px; background: rgba(255,255,255,0.06); border-radius: 10px;
+        }
+        .pais-btn {
+            border: none; background: transparent; color: rgba(255,255,255,0.55);
+            font: 600 11.5px 'Inter', sans-serif; letter-spacing: .5px;
+            padding: 7px 0; border-radius: 7px; cursor: pointer; transition: all .2s;
+            display: flex; flex-direction: column; align-items: center; gap: 1px;
+        }
+        .pais-btn small { font-size: 8.5px; font-weight: 500; letter-spacing: 0; opacity: .7; }
+        .pais-btn:hover { color: #fff; background: rgba(255,255,255,0.08); }
+        .pais-btn.active { background: var(--accent); color: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.3); cursor: default; }
+        .sidebar-mini .pais-switch { display: none; }
     </style>
 </head>
 <body>
@@ -629,6 +644,13 @@
     <div class="sidebar-brand">
         <h1><span>SI</span>Central</h1>
         <p>CRM de Colegios</p>
+        @hasrole('admin')
+        <div class="pais-switch" role="group" aria-label="País">
+            <button type="button" class="pais-btn active" aria-pressed="true">MX<small>México</small></button>
+            <button type="button" class="pais-btn" aria-pressed="false" onclick="abrirSicEnConstruccion('Colombia')">COL<small>Colombia</small></button>
+            <button type="button" class="pais-btn" aria-pressed="false" onclick="abrirSicEnConstruccion('Tradicional')">TRAD<small>Tradicional</small></button>
+        </div>
+        @endhasrole
     </div>
     <nav class="sidebar-nav">
         <details class="nav-section" data-menu="principal" open>
@@ -1034,6 +1056,42 @@ document.addEventListener('keydown', function(e) {
     }
 });
 </script>
+
+@hasrole('admin')
+{{-- Aviso de SIC 3.0: Colombia / Tradicional en construcción --}}
+<div id="modal-sic-construccion" style="display:none; position:fixed; inset:0; background:rgba(24,19,17,.62); backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); z-index:2950; align-items:center; justify-content:center; padding:18px;">
+    <div role="dialog" aria-modal="true" aria-labelledby="sic-construccion-titulo" style="background:var(--surface, #FBFAF7); border:1px solid var(--border, #E4E0D8); border-radius:16px; width:100%; max-width:430px; box-shadow:0 24px 64px rgba(24,19,17,.36); overflow:hidden; text-align:center;">
+        <div style="background:linear-gradient(120deg, var(--primary, #181311) 0%, var(--secondary, #221A17) 100%); padding:26px 20px 20px; border-bottom:2px solid var(--accent, #E2231A);">
+            <div style="font-size:42px; line-height:1;">🚧</div>
+            <h3 id="sic-construccion-titulo" style="margin:12px 0 0; font-family:'Bricolage Grotesque',sans-serif; font-size:19px; font-weight:700; color:#fff;">Sitio en construcción</h3>
+        </div>
+        <div style="padding:22px 24px 20px;">
+            <p style="color:var(--text, #181311); font-size:14.5px; margin:0 0 8px; line-height:1.55;">
+                <strong>SICentral <span id="sic-construccion-pais">Colombia</span></strong> ya está en camino.
+            </p>
+            <p style="color:var(--text-muted, #6F6A64); font-size:13.5px; margin:0 0 20px; line-height:1.55;">
+                Estamos trabajando en esta sección con sus propios colegios, procesos y herramientas. Muy pronto estará disponible aquí mismo.
+            </p>
+            <button type="button" class="btn btn-primary" onclick="cerrarSicEnConstruccion()">Entendido</button>
+        </div>
+    </div>
+</div>
+<script>
+function abrirSicEnConstruccion(pais) {
+    document.getElementById('sic-construccion-pais').textContent = pais;
+    document.getElementById('modal-sic-construccion').style.display = 'flex';
+}
+function cerrarSicEnConstruccion() {
+    document.getElementById('modal-sic-construccion').style.display = 'none';
+}
+document.getElementById('modal-sic-construccion').addEventListener('click', function (e) {
+    if (e.target === this) cerrarSicEnConstruccion();
+});
+document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') cerrarSicEnConstruccion();
+});
+</script>
+@endhasrole
 
 @hasrole('admin')
     @include('partials.arranque-config-hub')
